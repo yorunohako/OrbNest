@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  v0.5.0 · 3.9 MiB &nbsp; · &nbsp; <a href="docs/portable.md">快速上手</a> &nbsp; · &nbsp; <a href="https://github.com/yorunohako/OrbNest/releases/tag/v0.5.0">版本说明与校验</a>
+  v0.5.0 · 3.9 MB &nbsp; · &nbsp; <a href="docs/portable.md">快速上手</a> &nbsp; · &nbsp; <a href="https://github.com/yorunohako/OrbNest/releases/tag/v0.5.0">版本说明与校验</a>
 </p>
 
 OrbNest 在 Windows 本机运行。建模、编写 Gaussian 输入和查看已有日志都能离线完成，无需账号。运行程序需要 [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)，提交计算需要自行安装并获许可的 Gaussian 16 for Windows。
