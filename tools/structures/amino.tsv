@@ -1,0 +1,29 @@
+aaGlycine	甘氨酸	Glycine (Gly)	NCC(=O)O	-
+aaAlanine	L-丙氨酸	L-Alanine (Ala)	N[C@@H](C)C(=O)O	-
+aaValine	L-缬氨酸	L-Valine (Val)	N[C@@H](C(C)C)C(=O)O	-
+aaLeucine	L-亮氨酸	L-Leucine (Leu)	N[C@@H](CC(C)C)C(=O)O	-
+aaIsoleucine	L-异亮氨酸	L-Isoleucine (Ile)	CC[C@H](C)[C@H](N)C(=O)O	-
+aaProline	L-脯氨酸	L-Proline (Pro)	O=C(O)[C@@H]1CCCN1	-
+aaPhenylalanine	L-苯丙氨酸	L-Phenylalanine (Phe)	N[C@@H](Cc1ccccc1)C(=O)O	-
+aaTyrosine	L-酪氨酸	L-Tyrosine (Tyr)	N[C@@H](Cc1ccc(O)cc1)C(=O)O	-
+aaTryptophan	L-色氨酸	L-Tryptophan (Trp)	N[C@@H](Cc1c[nH]c2ccccc12)C(=O)O	-
+aaSerine	L-丝氨酸	L-Serine (Ser)	N[C@@H](CO)C(=O)O	-
+aaThreonine	L-苏氨酸	L-Threonine (Thr)	C[C@@H](O)[C@H](N)C(=O)O	-
+aaCysteine	L-半胱氨酸	L-Cysteine (Cys)	N[C@@H](CS)C(=O)O	-
+aaMethionine	L-甲硫氨酸	L-Methionine (Met)	N[C@@H](CCSC)C(=O)O	-
+aaAsparticAcid	L-天冬氨酸	L-Aspartic acid (Asp)	N[C@@H](CC(=O)O)C(=O)O	-
+aaGlutamicAcid	L-谷氨酸	L-Glutamic acid (Glu)	N[C@@H](CCC(=O)O)C(=O)O	-
+aaAsparagine	L-天冬酰胺	L-Asparagine (Asn)	N[C@@H](CC(=O)N)C(=O)O	-
+aaGlutamine	L-谷氨酰胺	L-Glutamine (Gln)	N[C@@H](CCC(=O)N)C(=O)O	-
+aaLysine	L-赖氨酸	L-Lysine (Lys)	N[C@@H](CCCCN)C(=O)O	-
+aaArginine	L-精氨酸	L-Arginine (Arg)	N[C@@H](CCCNC(=N)N)C(=O)O	-
+aaHistidine	L-组氨酸	L-Histidine (His)	N[C@@H](Cc1c[nH]cn1)C(=O)O	-
+aaOrnithine	L-鸟氨酸	L-Ornithine	N[C@@H](CCCN)C(=O)O	-
+aaCitrulline	L-瓜氨酸	L-Citrulline	N[C@@H](CCCNC(=O)N)C(=O)O	-
+aaHydroxyproline	反式-4-羟基-L-脯氨酸	trans-4-Hydroxy-L-proline	O[C@H]1CN[C@@H](C1)C(=O)O	-
+aaPyroglutamicAcid	L-焦谷氨酸	L-Pyroglutamic acid	O=C(O)[C@@H]1CCC(=O)N1	-
+aaCystine	L-胱氨酸	L-Cystine	N[C@@H](CSSC[C@H](N)C(=O)O)C(=O)O	-
+aaSarcosine	肌氨酸	Sarcosine	CNCC(=O)O	-
+aaBetaAlanine	β-丙氨酸	Beta-alanine	NCCC(=O)O	-
+aaGaba	γ-氨基丁酸	Gamma-aminobutyric acid (GABA)	NCCCC(=O)O	-
+aaGlutathione	还原型谷胱甘肽	Glutathione (GSH)	N[C@@H](CCC(=O)N[C@@H](CS)C(=O)NCC(=O)O)C(=O)O	-

@@ -1,0 +1,21 @@
+inorgHydrogen	氢气	Hydrogen	[H][H]	-	1
+inorgNitrogen	氮气	Nitrogen	N#N	-	1
+inorgOxygen	氧气（三重态）	Triplet oxygen	O=O	-	3
+inorgCarbonDioxide	二氧化碳	Carbon dioxide	O=C=O	-	1
+inorgCarbonMonoxide	一氧化碳	Carbon monoxide	[C-]#[O+]	-	1
+inorgAmmonia	氨	Ammonia	N	-	1
+inorgNitrousOxide	一氧化二氮	Nitrous oxide	N#[N+][O-]	-	1
+inorgOzone	臭氧	Ozone	O=[O+][O-]	-	1
+inorgHydrogenPeroxide	过氧化氢	Hydrogen peroxide	OO	-	1
+inorgHydrogenSulfide	硫化氢	Hydrogen sulfide	S	-	1
+inorgSulfurDioxide	二氧化硫	Sulfur dioxide	O=S=O	-	1
+inorgSulfurTrioxide	三氧化硫	Sulfur trioxide	O=S(=O)=O	-	1
+inorgChlorine	氯气	Chlorine	ClCl	-	1
+inorgHydrogenFluoride	氟化氢	Hydrogen fluoride	F	-	1
+inorgHydrogenChloride	氯化氢	Hydrogen chloride	Cl	-	1
+inorgHydrogenBromide	溴化氢	Hydrogen bromide	Br	-	1
+inorgCarbonicAcid	碳酸	Carbonic acid	OC(=O)O	-	1
+inorgBoricAcid	硼酸	Boric acid	OB(O)O	-	1
+inorgPhosphoricAcid	磷酸	Phosphoric acid	OP(=O)(O)O	-	1
+inorgNitricAcid	硝酸	Nitric acid	O[N+](=O)[O-]	-	1
+inorgSulfuricAcid	硫酸	Sulfuric acid	OS(=O)(=O)O	-	1

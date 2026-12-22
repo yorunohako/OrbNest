@@ -1,0 +1,30 @@
+{
+  "productName": "OrbNest",
+  "version": "0.5.0",
+  "identifier": "app.orbnest.desktop",
+  "build": { "frontendDist": "../ui" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [{
+      "label": "main",
+      "title": "OrbNest",
+      "create": false,
+      "center": true,
+      "width": 1360,
+      "height": 840,
+      "minWidth": 940,
+      "minHeight": 620,
+      "decorations": false,
+      "preventOverflow": true,
+      "transparent": true,
+      "windowEffects": {
+        "effects": ["acrylic"],
+        "color": [223, 227, 234, 76]
+      }
+    }],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'"
+    }
+  },
+  "bundle": { "active": false, "icon": ["icons/icon.ico"] }
+}

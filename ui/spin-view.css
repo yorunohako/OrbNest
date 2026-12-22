@@ -1,0 +1,79 @@
+.spin-view {
+  --sv-line:#e4e6e9;
+  --sv-muted:#656a73;
+  container-type:inline-size;
+  width:100%; min-width:0; color:#24272c; background:#fff;
+  font-size:13px; line-height:1.5; font-variant-numeric:tabular-nums;
+}
+.spin-view.spin-empty { display:grid; align-content:center; text-align:center; min-height:260px; padding:24px; gap:10px }
+.spin-view.spin-empty p { margin:0 auto; max-width:440px; color:var(--sv-muted) }
+.spin-view .sv-head, .spin-view .sv-controls, .spin-view .sv-scale {
+  display:flex; align-items:center; justify-content:space-between; gap:12px;
+}
+.spin-view .sv-head>div { min-width:0 }
+.spin-view .sv-head h3, .spin-view.spin-empty h3 { font-size:17px; font-weight:620; margin:0 }
+.spin-view .sv-source, .spin-view .sv-hint, .spin-view .sv-evidence, .spin-view .sv-count {
+  font-size:12px; color:var(--sv-muted); overflow-wrap:anywhere; user-select:text;
+}
+.spin-view .sv-source { margin-top:3px }
+.spin-view .sv-export { border:1px solid var(--sv-line); padding:6px 12px; font-size:13px; flex-shrink:0 }
+.spin-view .sv-stats {
+  display:grid; grid-template-columns:1.1fr 1fr .8fr 1.7fr 1fr; gap:10px;
+  padding:12px 0; margin:15px 0; border-block:1px solid var(--sv-line); user-select:text;
+}
+.spin-view .sv-stats small { display:block; color:var(--sv-muted); font-size:12px }
+.spin-view .sv-stats strong { display:block; margin-top:2px; font-size:17px; line-height:1.35; font-weight:600 }
+.spin-view .sv-layout { display:grid; grid-template-columns:minmax(0,1.36fr) minmax(308px,1fr); gap:20px }
+.spin-view .sv-values, .spin-view .sv-structure {
+  display:flex; flex-direction:column; gap:10px; min-width:0; min-height:0;
+}
+.spin-view .sv-canvas { min-height:236px; height:clamp(254px,37cqi,435px); flex:auto }
+.spin-view .sv-scale { gap:9px; font-size:11px; color:#4d545d; margin:0 8% 5px }
+.spin-view .sv-scale i {
+  height:6px; flex:1; border-radius:4px;
+  background:linear-gradient(to right,#2d67b1,#d5d9de,#c34428);
+}
+.spin-view .sv-atom {
+  padding:8px; border-radius:8px; font-size:12px; color:#222731;
+  text-align:center; background:#f4f5f6; user-select:text; overflow-wrap:anywhere;
+}
+.spin-view .sv-controls label { display:flex; align-items:center; gap:9px; margin:0; white-space:nowrap; font-weight:500 }
+.spin-view .sv-controls input { margin:0; width:86px; padding:4px 7px; font-size:13px }
+.spin-view .sv-controls input[aria-invalid=true] { border-color:#aa5340 }
+.spin-view .sv-scroll {
+  height:clamp(270px,39cqi,455px); overflow:auto; overscroll-behavior:contain;
+  border:1px solid var(--sv-line); border-radius:10px; flex:auto;
+}
+.spin-view .sv-scroll table { table-layout:fixed; border-collapse:separate; border-spacing:0; width:100%; font-size:13px }
+.spin-view .sv-scroll :is(th,td) { text-align:right; padding:5px 10px; border:0; border-bottom:1px solid #25282c0c }
+.spin-view .sv-scroll :is(th,td):first-child { text-align:left; width:28% }
+.spin-view .sv-scroll th {
+  position:sticky; top:0; z-index:1; padding-block:8px; background:#f5f6f7; font-size:12px;
+  font-weight:500; color:var(--sv-muted);
+}
+.spin-view .sv-scroll tbody tr { cursor:pointer }
+.spin-view .sv-scroll tbody tr:hover { background:#f7f8f9 }
+.spin-view .sv-scroll tbody tr.sv-active { background:#e8edf3 }
+.spin-view .sv-scroll tbody tr.sv-active td { font-weight:600 }
+.spin-view .sv-scroll td { user-select:text }
+.spin-view .sv-scroll td button {
+  padding:2px 1px; gap:7px; border:none; border-radius:3px; font-size:inherit;
+  background:transparent; font-weight:inherit;
+}
+.spin-view .sv-scroll td button::before {
+  content:""; width:9px; height:9px; border-radius:50%; flex-shrink:0;
+  background:var(--sv-color); box-shadow:inset 0 0 0 1px #18202b14;
+}
+.spin-view .sv-none { padding:34px 10px; color:var(--sv-muted); text-align:center }
+.spin-view .sv-evidence { border-top:1px solid var(--sv-line); margin-top:16px; padding-top:10px }
+@container (max-width:765px) {
+  .spin-view .sv-layout { gap:12px; grid-template-columns:minmax(0,1fr) minmax(288px,.95fr) }
+  .spin-view .sv-stats { gap:8px }
+  .spin-view .sv-stats strong { font-size:15px }
+  .spin-view .sv-scroll :is(th,td) { padding-inline:7px }
+}
+@container (max-width:590px) {
+  .spin-view .sv-layout { grid-template-columns:1fr }
+  .spin-view .sv-stats { grid-template-columns:repeat(3,1fr) }
+  .spin-view .sv-stats>div:nth-child(4) { grid-column:span 2 }
+}

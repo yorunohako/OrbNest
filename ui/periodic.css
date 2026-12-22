@@ -1,0 +1,86 @@
+button.pt-trigger#element {
+  min-width:48px; height:31px; padding:0 9px; gap:8px;
+  font-size:15px; font-weight:620; line-height:1; border-radius:8px;
+  color:#23262b; background:#edf0f2;
+}
+button.pt-trigger#element::after {
+  content:""; width:5px; height:5px; border:solid currentColor; border-width:0 1.5px 1.5px 0;
+  transform:translateY(-1px) rotate(45deg); opacity:.72;
+}
+button.pt-trigger#element:is(:hover,[aria-expanded=true]) { background:#e1e6ea }
+
+.periodic-panel {
+  --pt-gap:4px; --pt-width:48px; --pt-height:51px; --pt-padding:18px;
+  position:fixed; inset:auto; margin:0; padding:var(--pt-padding);
+  width:max-content; max-width:calc(100vw - 20px); max-height:calc(100dvh - 20px);
+  background:#fcfcfbee; backdrop-filter:blur(26px) saturate(.85); color:#25282c;
+  border-radius:20px; border:1px solid #23252b26;
+  box-shadow:0 18px 56px #15182425,0 3px 10px #161b2312,inset 0 1px #fff;
+  font-family:"Segoe UI","Microsoft YaHei UI","Noto Sans SC","SimSun-ExtB",sans-serif;
+}
+.periodic-panel::backdrop { background:transparent; backdrop-filter:none }
+.periodic-panel .pt-bar, .periodic-panel .pt-note {
+  display:flex; align-items:center; justify-content:space-between;
+}
+.periodic-panel .pt-bar { margin-bottom:14px; font-size:16px }
+.periodic-panel .pt-bar strong { font-weight:620 }
+.periodic-panel .pt-search { position:relative }
+.periodic-panel .pt-search svg {
+  width:16px; height:16px; stroke:#666d76; stroke-width:1.7; stroke-linecap:round; fill:none;
+  position:absolute; left:10px; top:50%; transform:translateY(-50%); pointer-events:none;
+}
+.periodic-panel .pt-search input {
+  margin:0; padding:5px 10px 5px 32px; width:230px; height:32px;
+  font-size:13px; border-radius:10px; border:1px solid #21283422; background:#fff;
+}
+.periodic-panel .pt-search input:focus { outline:2px solid #7e96b14a; outline-offset:0; border-color:#7e96b1 }
+.periodic-panel .pt-table {
+  display:grid; gap:var(--pt-gap);
+  grid-template-columns:repeat(18,var(--pt-width));
+  grid-template-rows:repeat(7,var(--pt-height)) 6px repeat(2,var(--pt-height));
+}
+.periodic-panel .pt-detail {
+  grid-area:1/3/4/13; display:flex; justify-content:center; align-items:center;
+  gap:20px; font-size:13px; color:#5a616a; line-height:2;
+}
+.periodic-panel .pt-detail b { font-size:46px; line-height:1; font-weight:570; letter-spacing:-.04em; color:#24272b }
+.periodic-panel .pt-detail div { border-left:1px solid #25283124; padding-left:20px }
+.periodic-panel .pt-detail strong { font-size:17px; font-weight:600; color:#17191e }
+.periodic-panel .pt-detail em { color:#24272b; font-style:normal; font-weight:600; margin-left:4px }
+.periodic-panel .pt-series, .periodic-panel .pt-gap {
+  display:grid; place-content:center; color:#646975; font-size:12px; text-align:center;
+}
+.periodic-panel .pt-gap { font-size:10px; line-height:1.18; border-radius:8px; border:1px dashed #73798758 }
+.periodic-panel .pt-cell {
+  display:flex; flex-direction:column; justify-content:center; align-items:center;
+  border-radius:8px; padding:0; gap:1px; background:#edf0f3;
+  color:#242930; position:relative; line-height:1.05; transition:box-shadow .1s,background .1s;
+}
+.periodic-panel .pt-cell small { font-size:10px; color:#59606a; line-height:1 }
+.periodic-panel .pt-weight { font-variant-numeric:tabular-nums }
+.periodic-panel .pt-cell b { font-size:18px; font-weight:600 }
+.periodic-panel .pt-left { background:#e9efeb }
+.periodic-panel .pt-right { background:#f2ede6 }
+.periodic-panel .pt-f { background:#eeeaf0 }
+.periodic-panel .pt-cell[aria-pressed=true] { background:#25282c; color:white }
+.periodic-panel .pt-cell[aria-pressed=true] small { color:#f1f2f4 }
+.periodic-panel .pt-cell[aria-pressed=true]::before {
+  position:absolute; content:""; right:5px; top:5px; width:4px; height:4px; background:#fff; border-radius:50%;
+}
+.periodic-panel .pt-cell:disabled { opacity:.28; pointer-events:none }
+.periodic-panel .pt-cell:hover, .periodic-panel .pt-match {
+  box-shadow:inset 0 0 0 1.5px #333c48,0 2px 4px #23272f18;
+}
+.periodic-panel .pt-cell:focus-visible { outline:2px solid #6485a8; outline-offset:0 }
+.periodic-panel .pt-note { margin-top:14px; color:#686d74; font-size:11.5px }
+@media (max-width:1080px), (max-height:740px) {
+  .periodic-panel { --pt-width:35px; --pt-height:42px; --pt-gap:3px; --pt-padding:13px; border-radius:16px }
+  .periodic-panel .pt-bar { margin-bottom:8px; font-size:15px }
+  .periodic-panel .pt-search input { height:29px; font-size:12px; width:210px }
+  .periodic-panel .pt-cell, .periodic-panel .pt-gap { border-radius:6px }
+  .periodic-panel .pt-cell b { font-size:15px }
+  .periodic-panel .pt-cell small, .periodic-panel .pt-gap { font-size:9px }
+  .periodic-panel .pt-cell[aria-pressed=true]::before { top:4px; right:4px; width:3px; height:3px }
+  .periodic-panel .pt-detail b { font-size:39px }
+  .periodic-panel .pt-note { margin-top:9px; font-size:11px }
+}

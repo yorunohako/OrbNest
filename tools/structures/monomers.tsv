@@ -1,0 +1,54 @@
+monoMethylAcrylate	丙烯酸甲酯	Methyl acrylate (MA)	COC(=O)C=C	0
+monoEthylAcrylate	丙烯酸乙酯	Ethyl acrylate (EA)	CCOC(=O)C=C	0
+monoButylAcrylate	丙烯酸正丁酯	n-Butyl acrylate (BA)	CCCCOC(=O)C=C	0
+monoHydroxyethylAcrylate	丙烯酸羟乙酯	2-Hydroxyethyl acrylate (HEA)	OCCOC(=O)C=C	0
+monoMethylMethacrylate	甲基丙烯酸甲酯	Methyl methacrylate (MMA)	COC(=O)C(C)=C	0
+monoEthylMethacrylate	甲基丙烯酸乙酯	Ethyl methacrylate (EMA)	CCOC(=O)C(C)=C	0
+monoButylMethacrylate	甲基丙烯酸正丁酯	n-Butyl methacrylate (BMA)	CCCCOC(=O)C(C)=C	0
+monoHydroxyethylMethacrylate	甲基丙烯酸羟乙酯	2-Hydroxyethyl methacrylate (HEMA)	OCCOC(=O)C(C)=C	0
+monoDimethylaminoethylMethacrylate	甲基丙烯酸二甲氨基乙酯	2-(Dimethylamino)ethyl methacrylate (DMAEMA)	CN(C)CCOC(=O)C(C)=C	0
+monoEgdma	乙二醇二甲基丙烯酸酯	Ethylene glycol dimethacrylate (EGDMA)	C=C(C)C(=O)OCCOC(=O)C(C)=C	-
+monoTegdma	三乙二醇二甲基丙烯酸酯	Triethylene glycol dimethacrylate (TEGDMA)	C=C(C)C(=O)OCCOCCOCCOC(=O)C(C)=C	-
+monoHdda	1,6-己二醇二丙烯酸酯	1,6-Hexanediol diacrylate (HDDA)	C=CC(=O)OCCCCCCOC(=O)C=C	-
+monoAcrylamide	丙烯酰胺	Acrylamide (AAm)	NC(=O)C=C	0
+monoMethacrylamide	甲基丙烯酰胺	Methacrylamide (MAAm)	NC(=O)C(C)=C	0
+monoIsopropylacrylamide	N-异丙基丙烯酰胺	N-Isopropylacrylamide (NIPAM)	CC(C)NC(=O)C=C	3
+monoDimethylacrylamide	N,N-二甲基丙烯酰胺	N,N-Dimethylacrylamide (DMAAm)	CN(C)C(=O)C=C	0
+monoHydroxyethylacrylamide	N-羟乙基丙烯酰胺	N-(2-Hydroxyethyl)acrylamide (HEAA)	OCCNC(=O)C=C	0
+monoMethylenebisacrylamide	N,N′-亚甲基双丙烯酰胺	N,N'-Methylenebisacrylamide (MBAA)	C=CC(=O)NCNC(=O)C=C	4
+monoAcrylonitrile	丙烯腈	Acrylonitrile (AN)	C=CC#N	-
+monoVinylAcetate	乙酸乙烯酯	Vinyl acetate (VAc)	CC(=O)OC=C	0
+monoVinylpyrrolidone	N-乙烯基吡咯烷酮	N-Vinyl-2-pyrrolidone (NVP)	C=CN1CCCC1=O	-
+monoVinylpyridineTwo	2-乙烯基吡啶	2-Vinylpyridine (2VP)	C=Cc1ccccn1	5
+monoVinylpyridineFour	4-乙烯基吡啶	4-Vinylpyridine (4VP)	C=Cc1ccncc1	4
+monoStyrene	苯乙烯	Styrene (St)	C=Cc1ccccc1	5
+monoAlphaMethylstyrene	α-甲基苯乙烯	Alpha-methylstyrene (AMS)	C=C(C)c1ccccc1	6
+monoParaMethylstyrene	对甲基苯乙烯	4-Methylstyrene (p-Vinyltoluene)	Cc1ccc(C=C)cc1	0
+monoDivinylbenzene	对二乙烯基苯	1,4-Divinylbenzene (p-DVB)	C=Cc1ccc(C=C)cc1	-
+monoMaleicAnhydride	马来酸酐	Maleic anhydride (MAH)	O=C1OC(=O)C=C1	-
+monoGlycolide	乙交酯	Glycolide	O=C1COC(=O)CO1	-
+monoTrimethyleneCarbonate	三亚甲基碳酸酯	Trimethylene carbonate (TMC)	O=C1OCCCO1	-
+monoCaprolactone	ε-己内酯	Epsilon-caprolactone (CL)	O=C1CCCCCO1	-
+monoCaprolactam	ε-己内酰胺	Epsilon-caprolactam	O=C1CCCCCN1	7
+monoAdipicAcid	己二酸	Adipic acid (Hexanedioic acid)	OC(=O)CCCCC(=O)O	0
+monoSebacicAcid	癸二酸	Sebacic acid (Decanedioic acid)	OC(=O)CCCCCCCCC(=O)O	0
+monoTerephthalicAcid	对苯二甲酸	Terephthalic acid (TPA)	OC(=O)c1ccc(C(=O)O)cc1	0
+monoIsophthalicAcid	间苯二甲酸	Isophthalic acid	OC(=O)c1cc(C(=O)O)ccc1	0
+monoBisphenolA	双酚 A	Bisphenol A (BPA)	Oc1ccc(C(C)(C)c2ccc(O)cc2)cc1	0
+monoEthylenediamine	乙二胺	Ethylenediamine (EDA)	NCCN	0
+monoHexamethylenediamine	1,6-己二胺	Hexamethylenediamine (HMDA)	NCCCCCCN	0
+monoPhenylenediamine	对苯二胺	p-Phenylenediamine (PPD)	Nc1ccc(N)cc1	0
+monoDiethylenetriamine	二乙烯三胺	Diethylenetriamine (DETA)	NCCNCCN	0
+monoButanediol	1,4-丁二醇	1,4-Butanediol (BDO)	OCCCCO	0
+monoHexanediol	1,6-己二醇	1,6-Hexanediol	OCCCCCCO	0
+monoPentaerythritol	季戊四醇	Pentaerythritol	OCC(CO)(CO)CO	0
+monoDiglycol	二乙二醇	Diethylene glycol (DEG)	OCCOCCO	0
+monoTriglycol	三乙二醇	Triethylene glycol (TEG)	OCCOCCOCCO	0
+monoTetraglycol	四乙二醇	Tetraethylene glycol (TetraEG)	OCCOCCOCCOCCO	0
+monoMethoxyDiglycol	二乙二醇单甲醚	Diethylene glycol monomethyl ether	OCCOCCOC	0
+monoMethoxyTriglycol	三乙二醇单甲醚	Triethylene glycol monomethyl ether	OCCOCCOCCOC	0
+monoAminoDiglycol	2-(2-氨基乙氧基)乙醇	2-(2-Aminoethoxy)ethanol	NCCOCCO	0
+monoAminoTriglycol	2-[2-(2-氨基乙氧基)乙氧基]乙醇	2-[2-(2-Aminoethoxy)ethoxy]ethanol	NCCOCCOCCO	0
+monoDiaminoTriglycol	3,6-二氧杂辛烷-1,8-二胺	3,6-Dioxa-1,8-octanediamine (EDBE)	NCCOCCOCCN	0
+monoBhet	对苯二甲酸双(2-羟乙基)酯	Bis(2-hydroxyethyl) terephthalate (BHET)	OCCOC(=O)c1ccc(C(=O)OCCO)cc1	0
+monoPetDimer	双羟基封端 PET 二聚体	Hydroxyl-terminated PET dimer (BHET dimer)	OCCOC(=O)c1ccc(C(=O)OCCOC(=O)c2ccc(C(=O)OCCO)cc2)cc1	0

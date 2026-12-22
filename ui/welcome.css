@@ -1,0 +1,48 @@
+#shell.no-project { grid-template-rows:44px minmax(0,1fr) 0 }
+#shell.no-project :is(#name,#name + i,#saveState,#save,#saveAs,footer) { display:none }
+#shell.no-project #pageName { font-size:14px; font-weight:600; color:var(--ink) }
+.project-welcome {
+  min-height:100%; display:flex; padding:32px 22px;
+  background:radial-gradient(ellipse at 50% 29%,#fff 0,#fafaf9 52%,#f2f2f1);
+}
+.welcome-body { width:min(390px,100%); margin:auto; text-align:center }
+.welcome-logo {
+  width:76px; height:76px; margin:0 auto 14px; border-radius:24%;
+  background:linear-gradient(145deg,#44464b,#202124 70%,#161719);
+  box-shadow:inset 0 0 0 1px #17181a44,inset 0 2px 2px #ffffff2b,0 8px 18px -6px #14172247;
+  display:grid; place-items:center;
+}
+.welcome-logo img { width:76% }
+.welcome-body h1 { font-size:31px; letter-spacing:-1.2px; font-weight:650; line-height:1.2 }
+.welcome-body p { font-size:13px; margin:7px 0 0; color:var(--muted) }
+.welcome-actions, #recent {
+  margin:28px 0 14px; padding:5px; background:#ffffffc9; border-radius:17px;
+  box-shadow:0 0 0 1px #191c2214,0 6px 20px -10px #191c2221,0 1px 2px #1416220a;
+}
+.project-welcome :is(.welcome-actions, #recent) button {
+  display:flex; gap:14px; width:100%; padding:12px 14px;
+  text-align:left; border-radius:12px; min-height:64px;
+}
+.project-welcome button span { flex:1; min-width:0 }
+.project-welcome button :is(b,small) { display:block; overflow:hidden; text-overflow:ellipsis }
+.project-welcome b { font-size:14px; font-weight:600 }
+.project-welcome small { margin-top:2px }
+.project-welcome kbd { color:var(--muted); font-size:12px; letter-spacing:.08px }
+.welcome-actions button i:first-child {
+  flex:0 0 36px; height:36px; align-items:center; justify-content:center;
+  border-radius:10px; background:#eff0f1; color:#343639;
+}
+.welcome-actions button i:first-child .orb-icon { width:20px; height:20px }
+.welcome-actions #new i:first-child { background:linear-gradient(#404246,#222326); color:white }
+.project-welcome button i:last-child, #recent .orb-icon { color:var(--muted) }
+#showRecent { color:var(--muted); gap:7px; font-size:13px }
+#showRecent i:last-child .orb-icon { height:13px; width:13px }
+#showRecent[aria-expanded=true] i:last-child { transform:rotate(180deg) }
+#recent { max-height:208px; overflow:auto; margin-top:10px }
+#recent p { margin:12px }
+@media (max-height:650px) {
+  .project-welcome { padding-block:16px }
+  .welcome-logo { width:56px; height:56px; margin-bottom:8px }
+  .welcome-actions { margin:18px 0 8px }
+  .project-welcome .welcome-actions button { min-height:52px; padding-block:8px }
+}

@@ -1,0 +1,94 @@
+dialog.special-dialog {
+  width:min(1160px,96vw); max-width:96vw;
+  height:min(758px,94dvh); max-height:94dvh;
+  padding:0; overflow:hidden; background:#fcfcfb; font-size:13px;
+}
+dialog.special-dialog[open] { display:grid; grid-template-rows:auto minmax(0,1fr) auto }
+.spec-head,.spec-foot { display:flex; align-items:center; gap:12px; min-width:0; padding:13px 19px }
+.spec-head { border-bottom:1px solid var(--line) }
+.spec-head h2 { flex:none; margin:0; font-size:17px }
+.spec-head button { flex:none; width:30px; height:30px; border-radius:50%; font-size:21px; line-height:1 }
+.spec-step { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted) }
+.spec-count { margin-left:auto; flex:none }
+.spec-body { display:grid; grid-template-columns:166px minmax(0,1.06fr) minmax(0,1fr); min-height:0 }
+.spec-tools,.spec-editor,.spec-preview pre { min-width:0; overflow:auto; overscroll-behavior:contain }
+.spec-tools { padding:14px 10px; background:#f2f2f0; border-right:1px solid var(--line) }
+.spec-tools h4 { font-size:12px; font-weight:500; color:var(--muted); margin:2px 10px 6px }
+.spec-tools div+div { margin-top:17px }
+.spec-tools button {
+  display:flex; justify-content:flex-start; text-align:left; width:100%; margin:2px 0;
+  padding:9px 10px; color:#46494e; white-space:normal; overflow-wrap:anywhere;
+}
+.spec-tools button[aria-pressed=true] {
+  color:var(--ink); font-weight:600; background:#fff; box-shadow:0 1px 4px #20202015;
+}
+.spec-editor,.spec-preview { padding:18px 19px }
+.spec-editor { background:#fff; container-type:inline-size }
+.spec-editor h3,.spec-preview h3 { font-size:14px; line-height:22px }
+.spec-editor h3 { margin:0 0 15px }
+.spec-editor h4 { font-size:13px; line-height:1.5; margin-bottom:5px }
+.spec-form { line-height:1.55; overflow-wrap:anywhere }
+.spec-form :is(label,input,select,textarea,button) { min-width:0; max-width:100%; font-size:13px }
+.spec-form label { margin:10px 0; font-weight:500 }
+.spec-form :is(input,select,textarea) { display:block; width:100%; margin:5px 0 0; padding:7px 9px; font-weight:400 }
+.spec-form textarea { min-height:64px; line-height:1.5; font-family:Consolas,monospace }
+.spec-form :is(input,select,textarea):disabled { background:#f2f2f0; color:var(--muted) }
+.spec-form input:is([type=checkbox],[type=radio]) {
+  display:inline-block; width:15px; height:15px; padding:0; vertical-align:-3px; margin:0 5px 0 0; accent-color:var(--ink);
+}
+.spec-form button {
+  padding:6px 10px; background:#fff; border:1px solid var(--line); border-radius:7px;
+  white-space:normal; overflow-wrap:anywhere; line-height:1.45;
+}
+.spec-form button:hover { background:#efefed }
+.spec-form button:is(.spec-primary,[aria-pressed=true]) { background:#27282b; color:#fff }
+.spec-form button.spec-primary:hover { background:#393b40 }
+.spec-form :is(button,input,select,textarea):first-child { margin-top:0 }
+.spec-form .spec-row { display:flex; gap:8px; flex-wrap:wrap; align-items:flex-end; margin:10px 0 }
+.spec-row > :is(label,input,select) { flex:1 1 95px; width:auto; margin:0 }
+.spec-row > strong { align-self:center }
+.spec-row.spec-atoms > label { flex-basis:70px }
+.spec-row > input:is([type=checkbox],[type=radio]) { flex:none; align-self:center; margin:0 }
+.spec-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px 12px; margin:12px 0 }
+.spec-grid > label { margin:0 }
+.spec-grid > label:only-child { grid-column:1 / -1 }
+.spec-form .spec-hint { margin:7px 0; font-size:12px; line-height:1.6; color:var(--muted); user-select:text }
+.spec-group { min-width:0; margin:14px 0 }
+.spec-group+.spec-group { border-top:1px solid var(--line); padding-top:15px }
+.spec-form table { width:100%; border-collapse:collapse; font-size:12px; text-align:left; table-layout:fixed; margin:10px 0 }
+.spec-form :is(th,td) { vertical-align:middle; padding:6px 4px; border-bottom:1px solid var(--line) }
+.spec-form th { font-weight:500; color:var(--muted); background:#f5f5f4 }
+.spec-form td :is(button,input,select) { margin:0; padding:6px 5px; font-size:12px }
+.spec-preview {
+  display:flex; flex-direction:column; min-width:0; min-height:0; gap:14px;
+  border-left:1px solid var(--line); background:#f8f8f7;
+}
+.spec-preview > div { display:flex; align-items:baseline; justify-content:space-between }
+.spec-preview pre {
+  min-height:0; flex:1; margin:0; color:#27282b; user-select:text; cursor:text;
+  font:13px/1.62 Consolas,monospace; tab-size:4; white-space:pre-wrap; overflow-wrap:anywhere;
+}
+.spec-preview p { font-size:12px }
+.spec-foot { border-top:1px solid var(--line) }
+.spec-foot p { margin-right:auto; font-size:12px; line-height:1.55; max-height:64px; overflow:auto; user-select:text }
+.spec-foot .spec-error { color:#913825 }
+.spec-foot button { flex:none }
+@container (max-width:375px) { .spec-grid { grid-template-columns:minmax(0,1fr) } }
+@media(max-width:1030px) {
+  .spec-body { grid-template-columns:145px minmax(0,1.12fr) minmax(0,1fr) }
+  .spec-editor,.spec-preview { padding:14px }
+  .spec-preview pre { font-size:12px }
+  .spec-tools { padding:10px 7px }
+  .spec-tools h4 { margin-left:8px }
+  .spec-tools button { padding:7px 8px }
+}
+@media(max-height:790px) {
+  .spec-tools { padding-block:10px }
+  .spec-tools div+div { margin-top:12px }
+  .spec-tools button { padding-block:6px }
+}
+@media(max-height:690px) {
+  .spec-head,.spec-foot { padding:10px 15px }
+  .spec-tools button { padding-block:4px }
+  .spec-foot p { max-height:47px }
+}

@@ -1,0 +1,10 @@
+#titlebar img { pointer-events:none }
+#nav button.active { background:none; box-shadow:none }
+#nav button.active::before {
+  content:""; position:absolute; inset:0; z-index:-1;
+  border-radius:inherit; background:linear-gradient(145deg,#fff,#e7e7e5);
+  box-shadow:0 2px 5px #0002; transform:translateY(var(--slide,0));
+}
+#nav button.match { outline:1px solid #fffc; outline-offset:1px }
+.find:focus-within kbd { display:none }
+.handle:active::before { width:3px; left:2px; background:#888c92 }

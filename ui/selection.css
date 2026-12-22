@@ -1,0 +1,29 @@
+.selection-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+  overflow: hidden;
+}
+.selection-layer:focus-visible { outline-offset: -2px }
+.selection-layer > * { pointer-events: none }
+.selection-layer > canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.selection-layer > span {
+  position: absolute;
+  top: 55px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 9px;
+  border: 1px solid #20252c1a;
+  border-radius: 8px;
+  color: var(--ink, #1c1e21);
+  background: #fffe;
+  font-size: 12px;
+  white-space: nowrap;
+}

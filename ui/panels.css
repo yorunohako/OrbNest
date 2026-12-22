@@ -1,0 +1,120 @@
+.input-panel {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  color: var(--ink);
+  background: var(--paper);
+  font-size: 13px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.input-panel *, .input-panel *::after { box-sizing: border-box }
+.input-panel [hidden], .input-panel :is(.param-origin,.param-error,.param-warnings,.stable-error):empty { display: none }
+.input-panel .param-head, .input-panel .preview-head, .input-panel .stable-actions {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+}
+.input-panel .param-head { margin: 12px 16px 10px }
+.input-panel h2 { margin: 0; font-size: 16px; white-space: nowrap; font-weight: 620 }
+.input-panel small { color: var(--muted); font-size: 12px }
+.input-panel svg { flex: none; width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.4 }
+.input-panel label.step-name {
+  display: flex; align-items: center; padding: 0 6px; flex: 1; min-width: 0; border: 1px solid transparent;
+  border-radius: 7px; color: var(--muted); cursor: text;
+}
+.input-panel .step-name:is(:hover,:focus-within) { background: #fff; border-color: var(--line); color: var(--ink) }
+.input-panel .step-name:focus-within { border-color: #7e96b1 }
+.input-panel .step-name input {
+  width: 100%; min-width: 0; border: 0; outline: 0; background: transparent;
+  padding: 5px 1px; text-overflow: ellipsis; text-align: right; font-size: 13px; font-weight: 500;
+}
+.input-panel .step-name svg { width: 13px; height: 13px }
+.input-panel .param-modes {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px;
+  padding: 3px; margin: 0 16px; background: #1919170e; border-radius: 10px;
+}
+.input-panel button {
+  margin: 0; font: inherit; border-radius: 7px; padding: 4px 10px; cursor: pointer;
+  background: none; border: none; color: var(--muted);
+}
+.input-panel button:hover { color: var(--ink); background: #1816140a }
+.input-panel button[aria-pressed=true] { color: var(--ink); background: #fff; box-shadow: 0 1px 4px #24221d1f; font-weight: 500 }
+.input-panel .param-content { min-height: 0; overflow-y: auto; padding: 13px 16px 20px; scrollbar-width: thin }
+.input-panel .purpose, .input-panel .param-origin, .input-panel .param-refs,
+.input-panel .param-warnings, .input-panel p {
+  font-size: 12px; line-height: 1.6; color: var(--muted); margin: 0 0 12px; white-space: pre-line;
+}
+.input-panel .purpose { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.input-panel .purpose:empty { display: none }
+.input-panel .param-warnings { margin: 9px 0 0; color: #835422 }
+.input-panel .param-refs { margin: 13px 0 0 }
+.input-panel .param-changes:not(:empty) { font-size: 12px; margin-top: 10px; color: var(--muted) }
+.input-panel .param-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px 12px }
+.input-panel label { display: grid; gap: 4px; font-weight: 500; min-width: 0 }
+.input-panel .param-task { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; margin-bottom: 10px }
+.input-panel .param-task label { grid-column: 1/-1 }
+.input-panel .param-task select {
+  min-width: 0; width: 100%; border: 1px solid var(--line); border-radius: 8px;
+  height: 34px; padding: 0 6px; cursor: pointer; font: inherit; font-weight: 400; text-overflow: ellipsis;
+}
+.input-panel .param-task button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  height: 34px; color: var(--ink); padding: 0 9px; background: #fff; border: 1px solid var(--line); border-radius: 8px;
+}
+.input-panel .param-task button:hover { border-color: #24283054 }
+.input-panel[data-panel-mode=advanced] .open-library:enabled,
+.input-panel:has(.visual-summary:not([hidden])) [data-visual] { color: #fff; background: #25282c }
+.input-panel .visual-summary { padding: 10px 12px; margin-bottom: 12px; background: #1c1e2109; border-radius: 10px }
+.input-panel .visual-summary strong { font-weight: 600 }
+.input-panel .visual-summary p { margin: 4px 0 8px }
+.input-panel .visual-summary div { display: flex; gap: 6px }
+.input-panel .visual-summary button { background: #fff; border: 1px solid var(--line); color: var(--ink); font-size: 12px; flex: 1 }
+.input-panel .visual-summary button:hover { border-color: #24283054 }
+.input-panel label.auto-resources { display: flex; align-items: center; gap: 6px; margin-top: 10px; color: var(--muted); font-size: 12px; cursor: pointer }
+.input-panel .auto-resources input { margin: 0; accent-color: var(--ink); cursor: pointer }
+.input-panel .param-shortcuts { display: flex; gap: 4px; flex-wrap: wrap; margin: 0 0 10px }
+.input-panel .param-shortcuts button { flex: auto; background: #1c1e210a; color: var(--ink); padding: 5px 4px; font-size: 12px; line-height: 1.35 }
+.input-panel .param-shortcuts button:hover { background: #1c1e211a }
+.input-panel .param-route { grid-column: 1/-1 }
+.input-panel .entry, .input-panel textarea {
+  border: 1px solid var(--line); background: #ffffffd9;
+  box-shadow: 0 1px 2px #17161206; border-radius: 8px; min-width: 0;
+}
+.input-panel .entry { display: flex; align-items: center; height: 34px; padding: 0 8px }
+.input-panel .entry:focus-within, .input-panel textarea:focus { border-color: #77766f; box-shadow: 0 0 0 3px #1716120b }
+.input-panel .entry:has(:disabled) { background: #17161206; color: var(--muted) }
+.input-panel .entry:has([aria-invalid=true]) { border-color: #a5412a }
+.input-panel .entry input {
+  font: inherit; font-weight: 400; width: 100%; min-width: 0; height: 100%; padding: 0; margin: 0;
+  color: inherit; background: none; border: none; outline: none; box-shadow: none;
+}
+.input-panel .entry small { margin-left: 5px; flex: none }
+.input-panel .param-error, .input-panel .stable-error { color: #a43825; font-size: 12px; margin-top: 10px }
+.input-panel .detach-raw { margin: 10px 0; font-size: 12px }
+.input-panel .detach-raw p { margin: 7px 0 }
+.input-panel .detach-raw button { background: #fff; border: 1px solid var(--line); color: #9a3724 }
+.input-panel .preview-head { border-top: 1px solid var(--line); margin: 17px 0 9px; padding-top: 14px }
+.input-panel .preview-head strong { font-size: 14px; font-weight: 600 }
+.input-panel .export-input, .input-panel .export-stable { color: white; background: var(--ink); font-size: 12px; padding: 5px 11px }
+.input-panel :is(.export-input,.export-stable):hover { color: white; background: #3d3c39 }
+.input-panel button:disabled { cursor: not-allowed; opacity: .5 }
+.input-panel textarea {
+  display: block; min-width: 0; width: 100%; padding: 9px; resize: vertical; color: var(--ink);
+  height: 144px; font: 12px/1.55 Consolas, monospace; scrollbar-width: thin; outline: 0;
+}
+.input-panel textarea[readonly] { background: #16161604; box-shadow: none; border-color: transparent }
+.input-panel .stable { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 13px }
+.input-panel summary { font-weight: 500; cursor: pointer; user-select: none }
+.input-panel .stable[open] summary { margin-bottom: 10px }
+.input-panel .stable textarea { margin: 10px 0; height: 128px }
+.input-panel .stable-actions { justify-content: flex-end; margin-top: 9px }
+.input-panel[data-panel-mode=raw] :is(.param-fields,.param-task,label.auto-resources),
+.input-panel:not([data-panel-mode=advanced]) :is(.param-refs,.param-shortcuts),
+.input-panel:not([data-panel-mode=basic]) .purpose { display: none }
+.input-panel[data-panel-mode=raw] .preview-head { border: 0; padding: 0; margin-top: 0 }
+.input-panel[data-panel-mode=raw] [name=raw] { height: clamp(210px,47vh,570px) }
+@media (prefers-reduced-motion: no-preference) {
+  .input-panel .param-modes button, .input-panel .entry { transition: background-color .15s, box-shadow .15s, color .15s }
+}

@@ -1,0 +1,8 @@
+* text=auto eol=lf
+*.png binary
+*.ico binary
+# Tauri embeds frontend bytes. Preserve the reviewed JS and CSS line endings.
+ui/*.mjs -text
+ui/*.css -text
+notices/*.txt -text -whitespace
+notices/COPYRIGHT-library.html -text -whitespace

@@ -1,0 +1,856 @@
+import { bindSelection } from './selection.mjs'
+import { bindPeriodic } from './periodic.mjs'
+import { bindBuilder, atomLabels } from './builder.mjs'
+import { editMolecule } from './builder-core.mjs'
+import { electronicState, preset } from './catalog.mjs'
+import {openVisual} from './visual.mjs'
+import { bindJobs } from './jobs.mjs'
+import * as desktop from './desktop.mjs'
+import { createProject, editStep, addBranches, validateProject, defaults, compatibleSource } from './flow.mjs'
+import { readSdf, readXyz, writeSdf, writeXyz, findSites, findHydrogenSites } from './molecule.mjs'
+import { parseGjf } from './gjf.mjs'
+import { validateRecord, parseLog } from './results.mjs'
+import { geometryFromLog } from './end-geometry.mjs'
+import { createResearch } from './research.mjs'
+import { renderResults, checkSteps, importLogs } from './results-view.mjs'
+import * as panels from './panels.mjs'
+import { mountBasic } from './basic-view.mjs'
+import { icons, icon } from './icons.mjs'
+import { bindChrome, resetWidths, animatePage } from './chrome.mjs'
+
+const $ = s => document.querySelector(s)
+const all = s => [...document.querySelectorAll(s)]
+const esc = x => String(x ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[ch])
+const dialog = $('#dialog')
+// The renderer starts with an empty canvas. A project becomes active only after
+// an explicit action such as opening a file or choosing a workspace.
+let project = createProject('未命名项目',{atoms:[],bonds:[]}), saved = project
+let path = null, page = 'projects', activeProject = false
+let view, tool = 'navigate', element = 'C', toastTimer
+let selection, builder, periodic, jobs, siteFilter = ''
+let engineState = desktop.jobApi.native ? '本机 G16' : '仅预览'
+let reviewing = false, switching = false
+const back = [], forward = []
+const research = createResearch()
+let researchRecord
+const chosen = new Set()
+const stepById = id => project.steps.find(s => s.id === id)
+const step = () => stepById(project.activeId)
+const different = () => !saved || project.steps !== saved.steps || project.records !== saved.records ||
+  project.name !== saved.name || project.goal !== saved.goal
+function notify(text) {
+  const toast = $('#toast')
+  toast.textContent = String(text)
+  toast.hidden = false
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => toast.hidden = true, 4600)
+}
+const guarded = action => async e => {
+  try { return await action(e) } catch (error) { notify(error.message || error) }
+}
+const click = (id, action) => $(id).onclick = guarded(action)
+function modal(title, content, actions = '<button class="primary" value="done">知道了</button>') {
+  if (dialog.open) return Promise.resolve('')
+  dialog.innerHTML = '<form method="dialog"><h2>' + esc(title) + '</h2>' + content +
+    '<div class="dialog-foot">' + actions + '</div></form>'
+  dialog.returnValue = ''
+  dialog.showModal()
+  return new Promise(resolve => dialog.addEventListener('close', () => resolve(dialog.returnValue), {once:true}))
+}
+const buttons = (name, id = 'ok') => '<button formnovalidate value="">取消</button><button id="' + id + '" class="primary" value="ok">' + name + '</button>'
+function status() {
+  $('#shell').classList.toggle('no-project', !activeProject)
+  $('#projectSection').textContent = activeProject ? '当前项目' : '工作台'
+  $('#name').innerHTML = icon('folder') + '<span>' + esc(project.name) + '</span>'
+  $('#name').title = (path || project.name) + ' · 编辑项目名称与研究目标'
+  $('#saveState').textContent = reviewing ? '复核编辑中' : path && !different() ? '已保存' : '未保存'
+  $('#undo').disabled = !back.length
+  $('#redo').disabled = !forward.length
+  $('#footState span').textContent = step().rawConflict ? '输入待核对' : engineState
+}
+function remember(next) {
+  back.push(project)
+  if (back.length > 40) back.shift()
+  forward.length = 0
+  project = next
+  status()
+}
+function resetSelection() {
+  chosen.clear()
+  selection?.clear()
+  siteFilter = ''
+  view?.highlight([])
+  $('#toast').hidden = true
+}
+function apply(next) {
+  remember(next)
+  resetSelection()
+  render()
+}
+function travel(from,to) {
+  if (!from.length) return
+  to.push(project)
+  project = from.pop()
+  resetSelection()
+  render()
+}
+function edit(type, options = {}) {
+  const next = editStep(project,{type,id:project.activeId,...options})
+  const changed = []
+  for (const s of next.steps) {
+    const prior = stepById(s.id)
+    if (prior && s.parentId !== prior.parentId) changed.push(s.name + ' · ' +
+      (stepById(prior.parentId)?.name || '无') + ' → ' + (stepById(s.parentId)?.name || '无'))
+  }
+  apply(next)
+  if (changed.length) notify('来源变更 · ' + changed.join('，'))
+  else if (type === 'remove') notify('已移除步骤，可撤销。原始文件保留。')
+}
+function choose(id, focusSite) {
+  if (!stepById(id)) return notify('母体已移除，可尝试撤销')
+  project = {...project,activeId:id}
+  resetSelection()
+  if (focusSite) { chosen.add(focusSite.h); siteFilter = step().mol.atoms.find(a => a.id === focusSite.o)?.element || '' }
+  render()
+}
+function patchPanel(patch) {
+  const next = editStep(project, {type:'update',id:project.activeId,patch})
+  remember(next)
+  if (Object.hasOwn(patch,'name')) drawTitle()
+  if (patch.mol || Object.hasOwn(patch,'visual')) {
+    resetSelection()
+    drawModel()
+  } else if (Object.hasOwn(patch, 'rawConflict') || step().site) drawSites()
+  drawSteps()
+}
+function readOnlyGeometry(s = step()) {
+  return !!(s.visual || s.raw || s.rawEdited || s.originId || s.rawConflict || project.steps.some(t => t.originId === s.id))
+}
+function drawBuilder() {
+  if (!builder || page !== 'build') return
+  builder.update({mol:step().mol,multiplicity:step().settings.multiplicity,ids:selection.get(),element,tool,readOnly:readOnlyGeometry(),
+    canUndo:!!back.length,canRedo:!!forward.length})
+}
+function visualCopy(input) {
+  const before = project
+  const copy = createProject(project.name,input.mol).steps[0]
+  copy.name = input.name + ' · 专项副本'
+  const parsed = parseGjf(input.raw)
+  if (parsed.modelCharge !== undefined) {
+    copy.mol.modelCharge = parsed.modelCharge
+    copy.mol.modelMultiplicity = parsed.modelMultiplicity
+  }
+  copy.settings = Object.fromEntries(Object.entries(defaults).map(([key,value]) =>
+    [key, input.settings[key] ?? (key === 'basis' && input.settings.method ? '' : value)]))
+  copy.autoResources = false
+  return openVisual({
+    step:copy, project, ids:selection.get(),
+    onApply(patch) {
+      if (before !== project) throw new Error('项目已改变，请重新打开专项设置。')
+      const next = {...project,steps:[...project.steps,copy],activeId:copy.id}
+      apply(editStep(next,{type:'update',id:copy.id,patch}))
+      notify('已建立独立专项副本。原文仍保存在原步骤，副本只采用已识别的坐标、参数和本次设置。')
+    }
+  })
+}
+function copyGeometry() {
+  const s = step()
+  const mol = structuredClone(s.mol)
+  delete mol.example
+  mol.source = s.name + ' · 几何副本'
+  const copy = createProject(project.name,mol).steps[0]
+  copy.name = mol.source
+  copy.settings.charge = s.settings.charge
+  copy.settings.multiplicity = s.settings.multiplicity
+  apply({...project,steps:[...project.steps,copy],activeId:copy.id})
+  navigate('build')
+  setTool('select')
+  notify('已复制当前几何。新步骤使用默认计算设置，保留电荷与多重度。')
+}
+function updateGeometry(mol, keep = [], settings) {
+  if (readOnlyGeometry()) throw new Error('请在分子构建中创建独立几何副本，保留原文与原有分支。')
+  const before = step().mol
+  if (JSON.stringify(mol) === JSON.stringify(before)) return
+  delete mol.example
+  mol.source = '手工编辑'
+  try {
+    const next = editStep(project,{type:'update',id:project.activeId,patch:settings ? {mol,settings} : {mol}})
+    view.setMolecule(mol)
+    apply(next)
+    selection.set(keep)
+    drawSites()
+  } catch (err) {
+    view.setMolecule(before)
+    throw err
+  }
+}
+function runEdit(operation) {
+  const mol = step().mol
+  const next = editMolecule(mol,operation)
+  const original = operation.ids || []
+  const available = new Set(next.atoms.map(a => a.id))
+  const ids = operation.type === 'replace' ?
+    original.map(id => next.atoms[mol.atoms.findIndex(a => a.id === id)].id) :
+    original.filter(id => available.has(id))
+  const update = operation.type === 'fragment' && !original.length ?
+    electronicState(preset(operation.fragment),!!mol.atoms.length,step().settings,operation.coupling) : undefined
+  const changed = update && (update.charge !== step().settings.charge || update.multiplicity !== step().settings.multiplicity)
+  updateGeometry(next,ids,update)
+  if (changed) notify('当前步骤已更新为电荷 ' + update.charge + '，自旋多重度 ' + update.multiplicity + '。计算前请核对。')
+}
+function changeMol(mol) {
+  try { updateGeometry(mol) }
+  catch (error) { view.setMolecule(step().mol); notify(error.message) }
+}
+function setTool(name) {
+  if (name === 'draw' && readOnlyGeometry()) {
+    if (page !== 'build') navigate('build')
+    notify('要修改原子或键，请在构建面板创建独立几何副本。')
+    name = 'select'
+  }
+  tool = name
+  view?.setTool(name)
+  selection?.enable(name === 'select')
+  for (const b of all('[data-tool]')) {
+    b.classList.toggle('selected',b.dataset.tool === name)
+    b.setAttribute('aria-pressed',b.dataset.tool === name)
+  }
+  $('#erase').hidden = name !== 'select'
+  $('#engine').hidden = name === 'measure'
+  drawSites()
+}
+function onSelection(ids,info) {
+  // A single deliberate pick on the work page can select a hydrogen site.
+  // Multi-selection and the build page only affect the editor's atom set.
+  if (page === 'work' && !step().site && info.kind === 'click' && ids.length &&
+      (info.bond ? ids.length === 2 : ids.length === 1)) {
+    const hit = visibleSites(step().mol).sites.filter(s => info.bond
+      ? ids.includes(s.o) && ids.includes(s.h)
+      : s.o === info.id || s.h === info.id)
+    if (hit.length === 1) return toggleSite(hit[0].h)
+  }
+  drawSites()
+}
+function selectAtoms(ids) {
+  selection.set(ids)
+  setTool('select')
+}
+function pickElement(symbol) {
+  try {
+    const ids = selection.get()
+    if (ids.length && tool !== 'draw') {
+      runEdit({type:'replace',ids,element:symbol})
+      setTool('select')
+    } else if (!readOnlyGeometry()) setTool('draw')
+    view.setElement(symbol)
+    element = symbol
+    drawBuilder()
+    return true
+  } catch (error) { notify(error.message); return false }
+}
+async function exportStructure(ext) {
+  const s = step()
+  if (!s.mol.atoms.length) throw new Error('当前步骤没有可导出的坐标')
+  if (s.settings.charge || s.settings.multiplicity > 1 || s.mol.atoms.some(a => a.formalCharge || a.radical)) {
+    const result = await modal('仅导出结构？','<p>此导出不会保存电荷、自旋多重度或自由基标记。要保留这些信息，请保存为 .orbp 项目。</p>',buttons('继续导出'))
+    if (result !== 'ok') return
+  }
+  const title = s.name.replace(/[\x00-\x1f\\/:*?"<>|]/g,'_').slice(0,70)
+  const data = ext === 'xyz' ? writeXyz(s.mol,title) : writeSdf(s.mol,title,ext)
+  if (await desktop.saveText((title || 'structure')+'.'+ext,data)) notify('结构已导出 · ' + ext.toUpperCase())
+}
+function visibleSites(mol) {
+  const pairs = findHydrogenSites(mol)
+  const elements = new Map(mol.atoms.map(a => [a.id,a.element]))
+  const kinds = [...new Set(pairs.map(site => elements.get(site.o)))]
+  const common = ['O','N','S','Se'].filter(k => kinds.includes(k))
+  const current = siteFilter === '*' ? '*' : kinds.includes(siteFilter) ? siteFilter :
+    common.length > 1 ? 'polar' : common[0] || kinds[0]
+  const sites = pairs.filter(s => current === '*' || (current === 'polar' ?
+    common.includes(elements.get(s.o)) : elements.get(s.o) === current))
+  return {current,sites,kinds,common}
+}
+const labelCache = new WeakMap()
+function atomLabel(id,mol) {
+  if (!labelCache.has(mol)) labelCache.set(mol,atomLabels(mol))
+  return labelCache.get(mol).get(id) || id
+}
+function toggleSite(h) {
+  if (chosen.has(h)) chosen.delete(h)
+  else chosen.add(h)
+  drawSites()
+}
+function formula(mol) {
+  const counts = new Map()
+  for (const a of mol.atoms) counts.set(a.element,(counts.get(a.element) || 0) + 1)
+  const order = x => ({C:1,H:2})[x] || 3
+  return [...counts].sort(([a],[b]) => order(a)-order(b) || a.localeCompare(b))
+    .map(([e,n]) => e + (n > 1 ? String(n).replace(/\d/g,d => '₀₁₂₃₄₅₆₇₈₉'[d]) : '')).join('')
+}
+function drawTitle() {
+  const s = step(), mol = s.mol
+  $('#modelName').textContent = s.name === '母体' && mol.source ? String(mol.source) : s.name
+  $('#modelName').title = String(mol.source || project.name)
+}
+function drawModel() {
+  const s = step(), mol = s.mol
+  drawTitle()
+  $('#formula').textContent = mol.atoms.length ? [formula(mol),mol.atoms.length + ' 个原子',
+    mol.bondsInferred ? '坐标推断成键 · 请核对' : '坐标单位 Å'].join('   ·   ') : '暂无显式坐标'
+  if (tool === 'draw' && readOnlyGeometry(s)) setTool('navigate')
+  view?.setMolecule(mol)
+  drawSites()
+}
+const siteLabel = (s,mol = stepById(step().originId)?.mol || step().mol) =>
+  esc(atomLabel(s.o,mol)) + '–' + esc(atomLabel(s.h,mol))
+function drawSites() {
+  const box = $('#siteBox'), s = step()
+  const {sites,current,kinds,common} = visibleSites(s.mol)
+  const ids = selection?.get() || []
+  const marks = page === 'build' ? [] : sites.filter(a => chosen.has(a.h)).flatMap(a => [a.o,a.h])
+  if (s.site && page !== 'build') marks.push(s.site.o)
+  if (tool !== 'select') marks.push(...ids)
+  view?.highlight(marks)
+  $('#erase').disabled = !ids.length || readOnlyGeometry()
+  $('#picked').hidden = tool !== 'draw' && (!ids.length || page === 'build' || (tool === 'select' && ids.length > 1))
+  $('#picked').textContent = tool === 'draw' ? '单击放置或换元素，拖动连键，点键切换键级' :
+    ids.length === 1 ? '已选 ' + atomLabel(ids[0],s.mol) : '已选 ' + ids.length + ' 个原子'
+  $('#element').title = ids.length && tool !== 'draw' ? '替换所选 ' + ids.length + ' 个原子' : '选择绘制元素'
+  box.hidden = page === 'build'
+  drawBuilder()
+  if (box.hidden) return
+  if (s.site) {
+    box.innerHTML = '<div class="row between"><h3>去氢位点 · ' + siteLabel(s.site) +
+      '</h3><button class="outline" id="origin">回看母体</button></div><p>原子 ' + esc(atomLabel(s.site.h,stepById(s.originId)?.mol || s.mol)) +
+      ' 已移除，保留母体编号。电荷 ' + esc(s.settings.charge ?? '未知') + '，多重度 ' + esc(s.settings.multiplicity ?? '未知') + '。</p>'
+    click('#origin',() => choose(s.originId,s.site))
+    return
+  }
+  if (s.rawConflict || !sites.length) {
+    box.innerHTML = '<h3>结构与位点</h3><p>' + esc(s.rawConflict || (s.mol.atoms.length ? '没有归属明确的 X–H 单键。可在分子构建中核对成键和氢原子。' :
+      (s.raw || s.rawEdited) ? '请在原文中核对几何来源。未读取检查点文件。' : '选择画笔，在画布单击放置原子，或拖动绘制化学键。')) + '</p>'
+    return
+  }
+  const available = sites.filter(site => !project.steps.some(t => t.originId === s.id && t.site?.o === site.o && t.site?.h === site.h))
+  const anyFree = available.some(a => !chosen.has(a.h))
+  const pending = available.filter(a => chosen.has(a.h))
+  const groups = (common.length > 1 ? [['polar','常见供氢键']] : []).concat(kinds.map(k => [k,k+'–H']),[['*','全部 X–H']])
+  const selector = kinds.length > 1 ? '<select id="siteFilter" aria-label="按成键元素筛选">' +
+    groups.map(([id,label]) => '<option value="' + id + '" ' + (id === current ? 'selected' : '') + '>' + label + '</option>').join('') + '</select>' : ''
+  box.innerHTML = '<div class="row between wrap"><h3>比较供氢位点</h3><div class="row">' + selector + '<button id="allSites">' +
+    (anyFree ? '全选' : '清空选择') + '</button></div></div><div class="sites">' +
+    sites.map((site,i) => '<button data-site="' + i + '" aria-pressed="' + chosen.has(site.h) +
+      '" class="' + (chosen.has(site.h) ? 'on' : '') + '">' + siteLabel(site) +
+      (available.includes(site) ? '' : ' ✓') + '</button>').join('') + '</div><div class="row between wrap"><small>' +
+    (pending.length ? '将生成 ' + pending.length + ' 个独立分支' : available.length ? '选择上方位点 · 未按强弱排序' : '全部位点已建分支') +
+    '</small><button class="primary" id="branch" ' + (!pending.length ? 'disabled' : '') + '>' + icon('flow') + '生成分支</button></div>'
+  if ($('#siteFilter')) $('#siteFilter').onchange = e => { chosen.clear(); siteFilter=e.target.value; drawSites() }
+  for (const b of all('[data-site]')) b.onclick = () => toggleSite(sites[b.dataset.site].h)
+  click('#allSites',() => {
+    chosen.clear()
+    if (anyFree) available.forEach(a => chosen.add(a.h))
+    drawSites()
+  })
+  click('#branch',async () => {
+    const before = project
+    let next
+    const message = '<p>从「' + esc(s.name) + '」分别复制，每份只移除一个氢。母体保持不变。</p>' +
+      pending.map(site => '<div class="block row between state-row"><div><b>' + siteLabel(site) + '</b><p>移除 ' + esc(atomLabel(site.h,s.mol)) + '</p></div>' +
+        '<label>电荷<input name="branchCharge" type="number" step="1" required value="' + esc(s.settings.charge) + '"></label>' +
+        '<label>多重度<input name="branchSpin" type="number" min="1" step="1" required placeholder="请确认" value="' +
+        (s.settings.multiplicity === 1 ? '2' : '') + '"></label></div>').join('') +
+      '<p id="spinHint" role="alert"></p>' +
+      '<p>各分支使用本步可识别的参数，并附独立稳定性草稿。不会复制旧检查点、额外输入段或提交计算。</p>'
+    const answer = modal('确认供氢位点',message,buttons('生成 ' + pending.length + ' 个分支','confirmBranch'))
+    $('#dialog form').onsubmit = event => {
+      if (event.submitter?.value !== 'ok') return
+      const states = all('.state-row').map(row => ({
+        charge:row.querySelector('[name=branchCharge]').valueAsNumber,
+        multiplicity:row.querySelector('[name=branchSpin]').valueAsNumber
+      }))
+      try { next = addBranches(before,pending,states) }
+      catch (error) { event.preventDefault(); $('#spinHint').textContent = error.message }
+    }
+    if (await answer !== 'ok' || !next || before !== project) return
+    apply(next)
+    navigate('work')
+    sideTab('steps')
+  })
+}
+function drawSteps() {
+  const s = step(), list = $('#stepList')
+  $('#count').textContent = project.steps.length
+  const y = list.scrollTop
+  list.innerHTML = project.steps.map((t,i) => {
+    const active = t.id === s.id
+    const label = t.site ? siteLabel(t.site) : esc(t.settings.route || '输入草稿')
+    return '<div class="step' + (active ? ' active' : '') + '"><button data-step-id="' + esc(t.id) +
+      '" class="entry" title="' + esc(t.name) + '"><span class="num">' + (i+1) + '</span><div><b>' +
+      esc(t.name) + '</b><small>' + label + '</small></div></button>' +
+      (active ? '<div class="reorder"><button id="up" title="上移" ' + (!i ? 'disabled' : '') + '>' + icon('up') +
+        '</button><button id="down" title="下移" ' + (i === project.steps.length-1 ? 'disabled' : '') + '>' + icon('down') + '</button></div>' : '') +
+      '<button data-remove="' + i + '" ' + (active ? 'id="removeStep" ' : '') +
+      (project.steps.length === 1 ? 'disabled ' : '') + 'class="minus" title="移除 ' + esc(t.name) + '">−</button></div>'
+  }).join('')
+  list.scrollTop = y
+  for (const b of all('[data-step-id]')) b.onclick = () => choose(b.dataset.stepId)
+  for (const b of all('[data-remove]')) b.onclick = guarded(() => edit('remove',{id:project.steps[b.dataset.remove].id}))
+  click('#up',() => edit('move',{direction:-1}))
+  click('#down',() => edit('move',{direction:1}))
+  const sources = project.steps.filter(t => t !== s && compatibleSource(s,t))
+  const parent = stepById(s.parentId)
+  $('#linkage').innerHTML = '<b>结构来源</b><select aria-label="结构来源" id="parent"><option value="">自动 · ' +
+    (s.locked ? '恢复继承' : esc(parent?.name ?? (s.originId ? '来源缺失' : '初始结构'))) + '</option>' +
+    sources.map((t,i) => '<option value="' + (i+1) + '"' + (s.locked && t === parent ? ' selected' : '') +
+      '>固定 · ' + esc(t.name) + '</option>').join('') + (s.locked && !sources.includes(parent) ?
+        '<option disabled selected>来源失效</option>' : '') +
+    '</select><small>' + (s.originId && !parent ? '请恢复来源或撤销移除' : s.locked ? '移动步骤后仍保留此来源' : '自动继承兼容的前置步骤') + '</small>'
+  $('#parent').onchange = guarded(e => edit('update',{patch:e.target.value ? {parentId:sources[e.target.value-1].id} : {locked:false}}))
+}
+function sideTab(name) {
+  $('#work').dataset.tab = name
+  for (const b of all('button[data-tab]')) b.classList.toggle('active',b.dataset.tab === name)
+  if (name === 'steps') $('.step.active')?.scrollIntoView({block:'nearest'})
+}
+function render() {
+  status()
+  if ($('#work').hidden) return other()
+  drawModel()
+  drawSteps()
+  panels.renderPanel($('#panel'), project, {onPatch:patchPanel,onExport:desktop.saveText,notify,
+    getSelection:() => selection?.get() || [], onVisualCopy:visualCopy})
+  $('.step.active')?.scrollIntoView({block:'nearest'})
+}
+function navigate(next) {
+  const prev = $('#nav .active')
+  const current = $('[data-page="' + next + '"]')
+  prev?.classList.remove('active')
+  current.classList.add('active')
+  $('#pageName').textContent = current.textContent
+  if (page === 'jobs' && next !== page) jobs?.hide()
+  if (page === 'research' && next !== page) research.hide()
+  page = next
+  if (page !== 'projects' && page !== 'jobs') activeProject = true
+  const work = page === 'build' || page === 'work'
+  $('#work').hidden = !work
+  $('#other').hidden = work
+  $('#work').classList.toggle('build',page === 'build')
+  $('#builder').hidden = page !== 'build'
+  if (work) $('#other').replaceChildren()
+  render()
+  if (work) refreshView()
+  if (prev !== current) animatePage(prev,current)
+}
+async function refreshRecent() {
+  const list = $('#recent')
+  if (!list || list.hidden) return
+  const recent = await desktop.recentFiles()
+  if (!list.isConnected || list.hidden) return
+  list.innerHTML = recent.map((file,i) => '<button data-recent="' + i +
+    '"><span><b>' + esc(file.name) + '</b><small>' + esc(file.path) + '</small></span>' + icon('next') +
+    '</button>').join('') || '<p>还没有最近打开的项目</p>'
+  for (const b of list.querySelectorAll('[data-recent]')) b.onclick = guarded(() => switchFile(() => openProject(recent[b.dataset.recent].path)))
+}
+function showProjects(el) {
+  el.replaceChildren($('#projectShelf').content.cloneNode(true))
+  icons(el)
+  if (activeProject) {
+    $('#resume').hidden = false
+    $('#resume b').textContent = '继续编辑 · ' + project.name
+    $('#resume small').textContent = project.steps.length + ' 个步骤 · ' + project.records.length + ' 条记录 · ' + (path || '未保存')
+    click('#resume',() => navigate('work'))
+  }
+  click('#new',() => projectDetails(true))
+  click('#startOpen',() => switchFile(() => openProject()))
+  click('#startImport',() => switchFile(importStructure))
+  click('#showRecent',async () => {
+    const list = $('#recent')
+    list.hidden = !list.hidden
+    $('#showRecent').setAttribute('aria-expanded',String(!list.hidden))
+    if (list.hidden) list.replaceChildren()
+    else {
+      await refreshRecent()
+      if (list.isConnected && !list.hidden) list.scrollIntoView({block:'nearest'})
+    }
+  })
+}
+function other() {
+  const el = $('#other')
+  if (page === 'research') {
+    research.show(el,{project,step:step(),notify,record:researchRecord,goResults:()=>navigate('results')})
+    researchRecord=null
+  } else if (page === 'results') {
+    renderResults(el,project,{onChange:next => { reviewing = false; apply(next) },
+      onDraft:dirty => { reviewing = dirty; status() },
+      onGeometry:appendGeometry,
+      onResearch:record=>{researchRecord=record;navigate('research')},
+      openLogs:({folder}={}) => desktop.openFiles(folder?'logFolder':'log',true),
+      exportText:desktop.saveText,checkSources:desktop.checkSources})
+  } else if (page === 'projects') {
+    showProjects(el)
+  } else {
+    jobs.show(el)
+  }
+}
+let saving = false
+function checkDraft() {
+  if (reviewing) notify('有未提交的复核编辑，请先保存关联或重置复核编辑。')
+  return !reviewing
+}
+async function save(asNew = false) {
+  if (!activeProject || saving || !checkDraft()) return false
+  saving = true
+  try {
+    const current = validateProject(project)
+    current.records.forEach(validateRecord)
+    const filename = current.name.replace(/[\\/:*?"<>|\x00-\x1f]/g,'_').slice(0,100) + '.orbp'
+    const dest = await desktop.saveText(filename, JSON.stringify(current,null,2),asNew ? null : path)
+    if (!dest) return false
+    saved = current
+    path = dest
+    status()
+    if (page === 'projects') other()
+    notify('已保存 · ' + dest.split(/[\\/]/).pop())
+    return !different()
+  } finally { saving = false }
+}
+async function canLeave() {
+  if (document.querySelector("dialog[open]") || saving || !checkDraft()) return false
+  if (!different()) return true
+  const choice = await modal('保存对项目的修改？','<p>「' + esc(project.name) + '」有未保存的修改。按 Esc 取消。</p>',
+    '<button value="discard" class="outline">不保存</button><button class="primary" value="save" autofocus>保存</button>')
+  return choice === 'save' ? await save() : choice === 'discard'
+}
+window.requestClose = guarded(() => !switching && canLeave())
+window.addEventListener('orbnest-close-error',e=>notify(e.detail))
+async function switchFile(action) {
+  if (switching || saving || dialog.open || !checkDraft()) return
+  switching = true
+  $('#shell').inert = true
+  try { await action() }
+  finally { switching = false; $('#shell').inert = false }
+}
+function replaceProject(next, dest = null, clean = false) {
+  research.reset()
+  researchRecord=null
+  project = next
+  path = dest
+  saved = clean ? next : null
+  back.length = forward.length = 0
+  resetSelection()
+  sideTab('params')
+  setTool('navigate')
+  navigate('work')
+}
+async function projectDetails(create) {
+  const choice = await modal(create ? '新建项目' : '项目与研究目标',
+    '<label>项目名称<input required maxlength="120" id="projectName" value="' + (create ? '' : esc(project.name)) +
+    '" autofocus></label><label>研究目标<textarea rows="4" id="goal" placeholder="选填，将用于生成提问">' +
+    (create ? '' : esc(project.goal)) + '</textarea></label>',buttons(create?'新建':'确定'))
+  if (choice !== 'ok') return
+  const name = $('#projectName').value.trim(), goal = $('#goal').value.trim()
+  if (!name) return notify('请填写项目名称')
+  if (create) {
+    if (!await canLeave()) return
+    replaceProject({...createProject(name,{atoms:[],bonds:[]}),goal})
+    navigate('build')
+    setTool('draw')
+  } else if (name !== project.name || goal !== project.goal) apply({...project,name,goal})
+}
+async function openProject(recentPath) {
+  const file = recentPath ? await desktop.openRecent(recentPath) : (await desktop.openFiles('project'))[0]
+  if (!file) return
+  let next
+  try {
+    next = validateProject(JSON.parse(file.text))
+    next.records.forEach(validateRecord)
+    next.records = await desktop.checkSources(next.records)
+    next.records.forEach(validateRecord)
+  } catch (error) { throw new Error('无法打开此项目，已保留当前工作 · ' + (error.message || error)) }
+  const unsaved = different()
+  if (!await canLeave()) return
+  // The file chooser read the old bytes before the user elected to save.
+  if (unsaved && !different() && path === file.path) return
+  await desktop.acceptProject(file)
+  const missing=next.records.filter(r=>!r.available)
+  if (desktop.jobApi.native && missing.length && missing.length<=256) {
+    const choice=await modal('核对项目原始日志',
+      '<p>有 '+missing.length+' 份日志尚未核对。请选择存放原始日志的目录。只关联路径与内容都吻合的文件，原件不会改变。</p><p>项目记录示例</p><p style="overflow-wrap:anywhere;user-select:text">'+esc(missing[0].source)+'</p>',
+      '<button value="">稍后核对</button><button value="match" class="primary">选择日志目录</button>')
+    if (choice==='match') {
+      try { next.records=await desktop.matchLogs(next.records) }
+      catch(e) {await modal('未能核对日志','<p>'+esc(e.message||e)+'</p>')}
+    }
+  }
+  replaceProject(next,file.path,true)
+  notify(next.records.some(r => !r.available) ? '部分日志缺失或已变更，请在结果分析中重新定位' : '已打开 · ' + file.name)
+}
+function fromStructure(file) {
+  const name = file.name.replace(/\.[^.]*$/,'')
+  const gjf = /\.(gjf|com)$/i.test(file.name) ? parseGjf(file.text) : null
+  const mol = gjf ? gjf.mol || {atoms:[],bonds:[]} : /\.xyz$/i.test(file.name) ? readXyz(file.text) : readSdf(file.text)
+  mol.source = file.name
+  const next = createProject(name,mol)
+  if (gjf) {
+    const settings = Object.fromEntries(Object.keys(defaults).map(k => {
+      const v = gjf.settings[k]
+      return [k,typeof v === 'string' || Number.isSafeInteger(v) ? v : null]
+    }))
+    Object.assign(next.steps[0],{settings,raw:file.text,rawEdited:true,autoResources:false})
+  }
+  return validateProject(next)
+}
+async function importStructure() {
+  const [file] = await desktop.openFiles('structure')
+  if (!file) return
+  const next = fromStructure(file)
+  const {name} = next
+  const s = step(), imported = next.steps[0]
+  const {mol} = imported
+  const gjf = imported.rawEdited ? parseGjf(imported.raw) : null
+  const empty = !s.mol.atoms.length && !s.raw && !s.rawEdited && !s.originId
+  if (!activeProject) {
+    replaceProject(next)
+  } else if (empty) {
+    const patch = {mol,raw:imported.raw,rawEdited:!!gjf,settings:gjf ? imported.settings : s.settings,
+      autoResources:gjf ? false : s.autoResources === true}
+    edit('update',{patch})
+    setTool('navigate')
+    navigate('work')
+  } else {
+    const action = await modal('导入结构','<p>将「' + esc(file.name) + '」作为独立母体添加到当前项目，或另建一个项目。</p>',
+      '<button value="">取消</button><button class="outline" value="new">另建项目</button><button id="appendStructure" class="primary" value="add">添加到当前项目</button>')
+    if (action === 'new') {
+      if (!await canLeave()) return
+      replaceProject(next)
+    } else if (action === 'add') {
+      imported.name = name
+      apply({...project,steps:[...project.steps,imported],activeId:imported.id})
+      setTool('navigate')
+      navigate('work')
+    } else return
+  }
+  notify(gjf?.issues.length ? gjf.issues.join(' · ') : '已导入 · ' + file.name)
+}
+function appendGeometry(record,options) {
+  if (!checkDraft()) return
+  const copy=geometryFromLog(project,record,options)
+  remember(validateProject({...project,steps:[...project.steps,copy],activeId:copy.id}))
+  resetSelection()
+  setTool('navigate')
+  navigate('work')
+  sideTab('params')
+  const origin=copy.geometrySource
+  notify((origin.optimized?'已取优化末态':'未收敛，仅作为恢复起点')+' · 日志第 '+origin.line+
+    ' 行。'+(origin.retained?'沿用可识别的优化参数，请核对键级和资源。':'请设置方法和基组，核对任务与键级。'))
+}
+
+function connectJobs(){
+  jobs = bindJobs({
+    getProject:() => project,getPath:() => path,api:desktop.jobApi,notify,
+    showJobs:() => navigate('jobs'),
+    onRecover:async (file,job) => {
+      const before=project
+      const r=parseLog(file.text,file.path)
+      const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(file.text))
+      r.digest=Array.from(new Uint8Array(bytes),byte=>byte.toString(16).padStart(2,'0')).join('')
+      r.label=job.name
+      const preview=geometryFromLog(before,r,{recoveryOnly:true})
+      if(before!==project || page!=='jobs') return
+      const result=await modal('从最后一组完整坐标重做',
+        '<p>'+esc(job.name)+' · '+preview.mol.atoms.length+' 个原子 · 日志第 '+preview.geometrySource.line+
+        ' 行</p><p>上次作业未成功。这组坐标只用于创建独立草稿，可能尚未收敛。不会读取失败检查点或自动提交。</p>',
+        buttons('创建恢复草稿'))
+      if(result==='ok' && project===before && page==='jobs') appendGeometry(r,{recoveryOnly:true})
+    },
+    onLog:async (file,job) => {
+      const before = project
+      const records = await importLogs(before.records,[file])
+      if (before !== project) throw new Error('当前项目已变化，请重新导入')
+      apply({...project,records})
+      navigate('results')
+      notify('已导入 ' + job.name + ' 的日志，请核对步骤与比较角色。')
+    },
+    onDraft:async (file,job) => {
+      const draft = fromStructure(file).steps[0]
+      draft.name = job.name + ' · 新草稿'
+      apply({...project,steps:[...project.steps,draft],activeId:draft.id})
+      setTool('navigate')
+      navigate('work')
+      sideTab('params')
+      notify('已从原始输入创建独立草稿，提交前请重新核对检查点。')
+    }
+  })
+}
+function refreshView(){
+  if (!view || $('#work').hidden) return
+  requestAnimationFrame(() => {
+    if ($('#work').hidden) return
+    view.refresh()
+    selection?.set(selection.get())
+  })
+}
+async function question(entire) {
+  const text = panels.buildQuestion({...project,records:checkSteps(project.records,project.steps)},entire)
+  const result = modal(entire ? '生成提问 · 全部流程' : '生成提问 · 当前步骤',
+    '<p>根据本地草稿整理，可编辑后复制。内容不会自动发送。</p><label><textarea aria-label="提问内容" rows="15">' +
+      esc(text) + '</textarea></label>','<button value="">关闭</button><button type="button" class="primary" id="copyQuestion">复制提问</button>')
+  click('#copyQuestion',async () => {
+    const area = $('#dialog textarea')
+    try { await navigator.clipboard.writeText(area.value) }
+    catch {
+      area.select()
+      if (!document.execCommand('copy')) { $('#copyQuestion').textContent = '请按 Ctrl+C'; return }
+    }
+    $('#copyQuestion').textContent = '已复制'
+  })
+  return result
+}
+function bind() {
+  icons()
+  bindChrome({notify})
+  document.addEventListener('click',e => {
+    if (e.target.closest('#nav button,#name,#open,#save,#saveAs,#undo,#redo,#ask,#askAll') && !checkDraft()) {
+      e.preventDefault()
+      e.stopImmediatePropagation()
+    }
+  },true)
+  for (const b of all('[data-page]')) b.onclick = guarded(() => navigate(b.dataset.page))
+  for (const b of all('button[data-tab]')) b.onclick = () => sideTab(b.dataset.tab)
+  for (const b of all('[data-tool]')) b.onclick = guarded(() => setTool(b.dataset.tool))
+  selection = bindSelection($('#viewer'),{
+    getProjection:() => view.projectAtoms(), getMol:() => step().mol, onSelection,
+    onDelete:guarded(ids => runEdit({type:'delete',ids})), notify
+  })
+  periodic = bindPeriodic($('#element'),{onPick:pickElement})
+  builder = bindBuilder($('#builder'),{
+    apply:runEdit,select:selectAtoms,tool:setTool,element:() => periodic.open(symbol => {
+      view.setElement(symbol)
+      element = symbol
+      drawBuilder()
+    }),
+    undo:() => travel(back,forward),redo:() => travel(forward,back),
+    copyGeometry,exportFile:exportStructure,notify
+  })
+  click('#camera',() => { view.reset(); refreshView() })
+  click('#erase',() => runEdit({type:'delete',ids:selection.get()}))
+  click('#name',() => projectDetails(false))
+  click('#open',() => switchFile(() => openProject()))
+  click('#save',() => save())
+  click('#saveAs',() => save(true))
+  click('#importBtn',() => switchFile(importStructure))
+  click('#add',() => edit('add'))
+  click('#copy',() => edit('copy'))
+  click('#undo',() => travel(back,forward))
+  click('#redo',() => travel(forward,back))
+  click('#askMore',() => { $('#askMenu').hidden = !$('#askMenu').hidden })
+  document.addEventListener('click',e => { if (!e.target.closest('#askMore')) $('#askMenu').hidden = true })
+  click('#ask',() => question(false))
+  click('#askAll',() => question(true))
+  click('#checkOne',() => jobs.check(false))
+  click('#checkFlow',() => jobs.check(true))
+  click('#prefs',async () => {
+    const choice = await modal('偏好设置','<h3>工作台分栏</h3><p>拖动分隔线调整栏宽，双击单独复位。布局仅保存在这台电脑上。</p>' +
+      '<div class="block"><b>' + esc($('#engine').textContent) + '</b><p>' + esc($('#engine').title) +
+      '</p></div><p>OrbNest · 0.5.0</p>','<button value="">关闭</button><button value="ok">重置全部栏宽</button><button class="primary" value="engine">Gaussian 16 设置</button>')
+    if (choice === 'engine') await jobs.settings()
+    if (choice === 'ok') resetWidths()
+  })
+  window.addEventListener('focus',guarded(refreshRecent))
+  window.addEventListener('focus',refreshView)
+  if (window.__TAURI__) {
+    document.addEventListener('contextmenu',e => {
+      if (!e.target.closest('input,textarea,[contenteditable=true]')) e.preventDefault()
+    })
+  }
+  window.addEventListener('keydown',e => {
+    const key = e.key.toLowerCase()
+    if (key === 'f5' || (e.ctrlKey && key === 'r')) {
+      e.preventDefault()
+      return
+    }
+    if (document.querySelector("dialog[open]") || switching) return
+    if (key === 'escape') $('#askMenu').hidden = true
+    if (!e.ctrlKey) return
+    if (key === 'n' && !e.altKey && !e.shiftKey) {
+      e.preventDefault()
+      if (!saving && checkDraft()) guarded(() => projectDetails(true))()
+      return
+    }
+    const input = e.target.closest('input,textarea,[contenteditable=true]')
+    let button
+    if (key === 's') button = e.shiftKey ? '#saveAs' : '#save'
+    if (key === 'o') button = '#open'
+    if (!input && ['z','y'].includes(key)) button = e.shiftKey || key === 'y' ? '#redo' : '#undo'
+    if (!button) return
+    e.preventDefault()
+    e.stopPropagation()
+    $(button).click()
+  },true)
+}
+async function selfTest() {
+  const engine = $('#engine').textContent
+  if (activeProject || page !== 'projects' || !$('#recent')?.hidden || step().mol.atoms.length) {
+    throw new Error('启动时应仅显示项目入口')
+  }
+  let glycol = editMolecule({atoms:[],bonds:[]},{type:'fragment',fragment:'ethyl',ids:[]})
+  for (const carbon of glycol.atoms.filter(a => a.element === 'C')) {
+    glycol = editMolecule(glycol,{type:'fragment',fragment:'hydroxyl',ids:[carbon.id]})
+  }
+  replaceProject(createProject('乙二醇',glycol))
+  const parent = view.getMolecule()
+  if (parent.atoms.length !== 10 || findSites(parent).length !== 2) throw new Error('初始结构错误')
+  $('#allSites').click()
+  $('#branch').click()
+  $('#confirmBranch').click()
+  await new Promise(r => setTimeout(r,220))
+  const text = JSON.stringify(project)
+  const opened = await window.__TAURI__.core.invoke('test_project_roundtrip',{text})
+  if (opened !== text) throw new Error('本机项目存取不一致')
+  const restored = validateProject(JSON.parse(opened))
+  const counts = restored.steps.map(s => s.mol.atoms.length)
+  if (counts.join() !== '10,9,9' || view.getMolecule().atoms.length !== 9) throw new Error('分支错误')
+  for (const s of restored.steps) {
+    panels.getInput(s)
+    panels.getStableInput(s)
+  }
+  $('#undo').click()
+  if (step().mol.atoms.length !== 10) throw new Error('撤销未还原母体')
+  $('#redo').click()
+  navigate('results')
+  if (!$('.results-page')) throw new Error('无法查看结果')
+  await new Promise(r => setTimeout(r,100))
+  navigate('build')
+  await new Promise(r => setTimeout(r,350))
+  const projected = view.projectAtoms().length
+  if (projected !== 9) throw new Error('切换后画布投影异常 · ' + projected)
+  const localJobs = await desktop.jobApi.list()
+  if (localJobs.length) throw new Error('测试任务目录未隔离')
+  navigate('work')
+  const errors = window.__ORBNEST_ERRORS__
+  await desktop.finishSelfTest({ok:!errors.length && engine.includes('本地三维'),engine,counts,errors,orbpRoundTrip:true,
+    width:innerWidth,height:innerHeight,projected,sites:findSites(parent)})
+}
+async function start() {
+  $('#shell').inert = true
+  icons()
+  sideTab('params')
+  navigate('projects')
+  const engine = $('#engine')
+  view = await mountBasic($('#viewer'),{externalSelection:true,onChange:changeMol,onError:notify})
+  engine.textContent = 'OrbNest · 本地三维'
+  engine.title = '内置三维分子编辑器'
+  connectJobs()
+  bind()
+  setTool('navigate')
+  render()
+  $('#shell').inert = false
+  if (desktop.jobApi.native) desktop.jobApi.status().then(env => {engineState = env.available ? 'Gaussian 16 · 本机可用' : '需选择 g16.exe'; status()}).catch(e=>notify(e.message))
+  document.body.dataset.ready = 'yes'
+  if (window.__ORBNEST_SELF_TEST__) await selfTest()
+}
+start().catch(error => {
+  console.error(error)
+  notify('启动失败 · ' + error.message)
+  if (window.__ORBNEST_SELF_TEST__) desktop.finishSelfTest({ok:false,error:String(error),errors:window.__ORBNEST_ERRORS__})
+})

@@ -1,0 +1,84 @@
+funcPropoxy	正丙氧基	Propoxy	OCCC	0
+funcIsopropoxy	异丙氧基	Isopropoxy	OC(C)C	0
+funcTertButoxy	叔丁氧基	tert-Butoxy	OC(C)(C)C	0
+funcAllyloxy	烯丙氧基	Allyloxy	OCC=C	0
+funcPropargyloxy	炔丙氧基	Propargyloxy	OCC#C	0
+funcPhenoxy	苯氧基	Phenoxy	Oc1ccccc1	0
+funcBenzyloxy	苄氧基	Benzyloxy	OCc1ccccc1	0
+funcHydroxymethyl	羟甲基	Hydroxymethyl	CO	0
+funcHydroxyethyl	2-羟乙基	2-Hydroxyethyl	CCO	0
+funcMethoxymethyl	甲氧甲基	Methoxymethyl (MOM)	COC	0
+funcMethoxyethyl	2-甲氧乙基	2-Methoxyethyl	CCOC	0
+funcHydroxyethoxy	2-羟乙氧基	2-Hydroxyethoxy	OCCO	0
+funcMethoxyethoxy	2-甲氧乙氧基	2-Methoxyethoxy	OCCOC	0
+funcPropionyl	丙酰基	Propionyl	C(=O)CC	0
+funcIsobutyryl	异丁酰基	Isobutyryl	C(=O)C(C)C	0
+funcPivaloyl	新戊酰基	Pivaloyl	C(=O)C(C)(C)C	0
+funcBenzoyl	苯甲酰基	Benzoyl	C(=O)c1ccccc1	0
+funcTrifluoroacetyl	三氟乙酰基	Trifluoroacetyl	C(=O)C(F)(F)F	0
+funcAcryloyl	丙烯酰基	Acryloyl	C(=O)C=C	0
+funcMethacryloyl	甲基丙烯酰基	Methacryloyl	C(=O)C(C)=C	0
+funcAcetoxy	乙酰氧基	Acetoxy	OC(=O)C	0
+funcBenzoyloxy	苯甲酰氧基	Benzoyloxy	OC(=O)c1ccccc1	0
+funcAcryloyloxy	丙烯酰氧基	Acryloyloxy	OC(=O)C=C	0
+funcMethacryloyloxy	甲基丙烯酰氧基	Methacryloyloxy	OC(=O)C(C)=C	0
+funcEthoxycarbonyl	乙氧羰基	Ethoxycarbonyl	C(=O)OCC	0
+funcBoc	叔丁氧羰基	tert-Butoxycarbonyl (Boc)	C(=O)OC(C)(C)C	0
+funcCbz	苄氧羰基	Benzyloxycarbonyl (Cbz)	C(=O)OCc1ccccc1	0
+funcAlloc	烯丙氧羰基	Allyloxycarbonyl (Alloc)	C(=O)OCC=C	0
+funcCarboxymethyl	羧甲基	Carboxymethyl	CC(=O)O	0
+funcCarboxyethyl	2-羧乙基	2-Carboxyethyl	CCC(=O)O	0
+funcEthylamino	乙氨基	Ethylamino	NCC	0
+funcDiethylamino	二乙氨基	Diethylamino	N(CC)CC	0
+funcIsopropylamino	异丙氨基	Isopropylamino	NC(C)C	0
+funcDiisopropylamino	二异丙氨基	Diisopropylamino	N(C(C)C)C(C)C	0
+funcPhenylamino	苯氨基	Phenylamino	Nc1ccccc1	0
+funcBenzylamino	苄氨基	Benzylamino	NCc1ccccc1	0
+funcAminomethyl	氨甲基	Aminomethyl	CN	0
+funcAminoethyl	2-氨乙基	2-Aminoethyl	CCN	0
+funcDimethylaminoethyl	2-二甲氨基乙基	2-(Dimethylamino)ethyl	CCN(C)C	0
+funcHydroxyamino	羟氨基	Hydroxyamino	NO	0
+funcHydrazino	肼基	Hydrazino	NN	0
+funcNitro	硝基	Nitro	[NH+](=O)[O-]	0	attachOnly
+funcNitroso	亚硝基	Nitroso	N=O	0	attachOnly
+funcIsocyanato	异氰酸酯基	Isocyanato	N=C=O	0
+funcCyanomethyl	氰甲基	Cyanomethyl	CC#N	0
+funcAcetamido	乙酰氨基	Acetamido	NC(=O)C	0
+funcBenzamido	苯甲酰氨基	Benzamido	NC(=O)c1ccccc1	0
+funcDimethylcarbamoyl	二甲氨基甲酰基	Dimethylcarbamoyl	C(=O)N(C)C	0
+funcUreido	脲基	Ureido	NC(=O)N	0
+funcGuanidino	胍基	Guanidino	NC(=N)N	0
+funcMethylthio	甲硫基	Methylthio	SC	0
+funcEthylthio	乙硫基	Ethylthio	SCC	0
+funcPhenylthio	苯硫基	Phenylthio	Sc1ccccc1	0
+funcBenzylthio	苄硫基	Benzylthio	SCc1ccccc1	0
+funcMercaptoethyl	2-巯乙基	2-Mercaptoethyl	CCS	0
+funcThiocyanato	硫氰基	Thiocyanato	SC#N	0
+funcIsothiocyanato	异硫氰酸酯基	Isothiocyanato	N=C=S	0
+funcThioureido	硫脲基	Thioureido	NC(=S)N	0
+funcMethylsulfinyl	甲亚磺酰基	Methylsulfinyl	[SH](=O)C	0	attachOnly
+funcMesyl	甲磺酰基	Methanesulfonyl (Ms)	[SH](=O)(=O)C	0	attachOnly
+funcTosyl	对甲苯磺酰基	p-Toluenesulfonyl (Ts)	[SH](=O)(=O)c1ccc(C)cc1	0	attachOnly
+funcSulfo	磺酸基	Sulfo	[SH](=O)(=O)O	0	attachOnly
+funcSulfamoyl	氨磺酰基	Sulfamoyl	[SH](=O)(=O)N	0	attachOnly
+funcPhosphino	膦基	Phosphino	[PH3]	0
+funcDiphenylphosphino	二苯基膦基	Diphenylphosphino	[PH](c1ccccc1)c1ccccc1	0
+funcPhosphono	膦酸基	Phosphono	[PH](=O)(O)O	0
+funcPhosphonooxy	磷酸二氢酯基	Phosphonooxy	OP(=O)(O)O	0
+funcDiethoxyphosphoryl	二乙氧基磷酰基	Diethoxyphosphoryl	[PH](=O)(OCC)OCC	0
+funcTms	三甲基硅基	Trimethylsilyl (TMS)	[SiH](C)(C)C	0
+funcTes	三乙基硅基	Triethylsilyl (TES)	[SiH](CC)(CC)CC	0
+funcTbs	叔丁基二甲基硅基	tert-Butyldimethylsilyl (TBS)	[SiH](C)(C)C(C)(C)C	0
+funcTmsOxy	三甲基硅氧基	Trimethylsilyloxy	O[Si](C)(C)C	0
+funcTriethoxysilyl	三乙氧基硅基	Triethoxysilyl	[SiH](OCC)(OCC)OCC	0
+funcBorono	硼酸基	Borono	B(O)O	0	attachOnly
+funcBpin	频哪醇硼酸酯基	Pinacolatoboryl (Bpin)	B1OC(C)(C)C(C)(C)O1	0
+funcFluoromethyl	氟甲基	Fluoromethyl	CF	0
+funcDifluoromethyl	二氟甲基	Difluoromethyl	C(F)F	0
+funcChloromethyl	氯甲基	Chloromethyl	CCl	0
+funcBromomethyl	溴甲基	Bromomethyl	CBr	0
+funcIodomethyl	碘甲基	Iodomethyl	CI	0
+funcTrichloromethyl	三氯甲基	Trichloromethyl	C(Cl)(Cl)Cl	0
+funcTrifluoroethyl	2,2,2-三氟乙基	2,2,2-Trifluoroethyl	CC(F)(F)F	0
+funcTrifluoromethoxy	三氟甲氧基	Trifluoromethoxy	OC(F)(F)F	0	attachOnly
+funcPentafluorophenyl	五氟苯基	Pentafluorophenyl	c1c(F)c(F)c(F)c(F)c1F	0

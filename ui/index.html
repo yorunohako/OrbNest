@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OrbNest</title>
+<link rel="icon" href="mark.svg">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="chrome.css">
+<link rel="stylesheet" href="welcome.css">
+<link rel="stylesheet" href="panels.css">
+<link rel="stylesheet" href="results.css">
+<link rel="stylesheet" href="periodic.css">
+<link rel="stylesheet" href="selection.css">
+<link rel="stylesheet" href="builder.css">
+<link rel="stylesheet" href="library.css">
+<link rel="stylesheet" href="methods.css">
+<link rel="stylesheet" href="special-dialog.css">
+<link rel="stylesheet" href="jobs.css">
+<link rel="stylesheet" href="research.css">
+<link rel="stylesheet" href="spin-view.css">
+<link rel="stylesheet" href="grid-view.css">
+<link rel="stylesheet" href="path-view.css">
+<link rel="stylesheet" href="energy-view.css">
+<link rel="stylesheet" href="interaction-view.css">
+</head>
+<body>
+<div id="shell" class="no-project">
+<aside>
+  <div id="titlebar" class="drag-area"><div id="traffic"><button data-window="close" title="关闭" aria-label="关闭"></button><button data-window="minimize" title="最小化" aria-label="最小化"></button><button data-window="toggle_fullscreen" title="全屏" aria-label="全屏"></button></div><img src="mark.svg" alt=""><strong>OrbNest</strong></div>
+  <div class="find"><i data-icon="search"></i><input type="search" id="search" placeholder="搜索功能" aria-label="搜索功能"><kbd>Ctrl K</kbd></div>
+  <nav id="nav">
+    <button data-page="projects" data-icon="folder">我的项目</button>
+    <h5 id="projectSection">工作台</h5>
+    <button data-page="build" data-icon="molecule">分子构建</button>
+    <button data-page="work" data-icon="flow">计算任务</button>
+    <button data-page="results" data-icon="chart">结果分析</button>
+    <button data-page="research" data-icon="science" data-search="自旋 密度 电子 等值面 ESP HOMO LUMO IRC TS 过渡态 振动 虚频 路径 能量 能垒 相互作用 钙 配位 BSSE 结合能">科研分析</button>
+    <h5>工作区</h5>
+    <button data-page="jobs" data-icon="clock">任务中心</button>
+    <span id="missingNav" hidden>没有匹配的功能</span>
+  </nav>
+  <div class="waves"></div>
+  <button id="prefs" data-icon="settings">偏好设置</button>
+</aside>
+<div class="handle nav-h" data-width="nav" role="separator" aria-label="调整导航栏宽度" tabindex="0"></div>
+<header class="drag-area">
+  <button id="name" data-icon="folder" title="项目名称与研究目标"></button><i data-icon="next"></i><span id="pageName"></span>
+  <span class="spacer"></span><small id="saveState"></small>
+  <button id="open" data-icon="open" title="打开 .orbp 项目 (Ctrl+O)">打开</button>
+  <button id="save" data-icon="save" title="保存项目 (Ctrl+S)">保存</button><button id="saveAs">另存为</button>
+</header>
+<main>
+  <section id="work" hidden>
+    <section id="model">
+      <div class="model-head">
+        <div><h1 id="modelName"></h1><div id="formula"></div></div>
+        <button id="importBtn" data-icon="import" title="导入 GJF、COM、SDF、MOL 或 XYZ">导入结构</button>
+      </div>
+      <div id="stage">
+        <div id="viewer"></div>
+        <div class="toolbox">
+          <button data-tool="navigate" data-icon="rotate" title="旋转与缩放"></button>
+          <button data-tool="select" data-icon="cursor" title="选取原子"></button>
+          <button data-tool="measure" data-icon="measure" title="依次点选 2、3、4 个原子测距离、键角、二面角，Esc 清空"></button>
+          <button data-tool="draw" data-icon="pencil" title="绘制原子与化学键"></button>
+          <button id="element" title="元素周期表">C</button>
+          <button id="erase" data-icon="trash" title="删除选中原子" hidden></button>
+        </div>
+        <button id="camera" class="float" data-icon="fit" title="视图复位"></button>
+        <div id="engine" title="本机三维引擎">正在加载三维组件</div>
+        <div id="picked" hidden></div>
+      </div>
+      <div id="siteBox"></div>
+    </section>
+    <div class="handle steps-h" data-width="steps" role="separator" aria-label="调整计算步骤栏宽度" tabindex="0"></div>
+    <div id="sideTabs"><button data-tab="steps">计算步骤</button><button data-tab="params">参数与输入</button></div>
+    <section id="steps">
+      <div class="step-title"><h2>计算步骤</h2><b id="count"></b><span class="spacer"></span><button id="undo" data-icon="undo" title="撤销修改"></button><button id="redo" data-icon="redo" title="重做"></button></div>
+      <div class="action-row"><button id="add" data-icon="add">添加</button><button id="copy" data-icon="copy">复制</button></div>
+      <div id="stepList"></div>
+      <div id="linkage"></div>
+    </section>
+    <div class="handle params-h" data-width="params" role="separator" aria-label="调整参数栏宽度" tabindex="0"></div>
+    <section id="panel"></section>
+    <section id="builder" hidden></section>
+  </section>
+  <section id="other"></section>
+</main>
+<footer>
+  <div id="footState" data-icon="shield"><span>离线工作台</span></div><span class="spacer"></span>
+  <div id="qaActions"><button id="ask" data-icon="spark">生成提问</button><button id="askMore" data-icon="down" title="更多提问范围"></button><div id="askMenu" hidden><button id="askAll">全部流程</button></div></div>
+  <button id="checkOne">运行本步</button>
+  <button class="primary" id="checkFlow" data-icon="check">检查并运行流程</button>
+</footer>
+</div>
+<template id="projectShelf">
+  <div class="project-welcome">
+    <div class="welcome-body">
+      <div class="welcome-logo"><img src="mark.svg" alt=""></div>
+      <h1>OrbNest</h1>
+      <p>分子构建与量子化学计算</p>
+      <div class="welcome-actions">
+        <button id="resume" hidden>
+          <i data-icon="folder"></i><span><b></b><small></small></span><i data-icon="next"></i>
+        </button>
+        <button id="new" aria-keyshortcuts="Control+n">
+          <i data-icon="add"></i><span><b>新建项目</b></span><kbd>Ctrl N</kbd>
+        </button>
+        <button id="startOpen" aria-keyshortcuts="Control+o">
+          <i data-icon="open"></i><span><b>打开项目</b><small>选择本地 .orbp 文件</small></span><kbd>Ctrl O</kbd>
+        </button>
+        <button id="startImport">
+          <i data-icon="molecule"></i><span><b>导入结构</b><small>GJF、COM、XYZ、SDF 或 MOL</small></span><i data-icon="next"></i>
+        </button>
+      </div>
+      <button id="showRecent" aria-expanded="false" aria-controls="recent"><i data-icon="clock"></i>最近打开<i data-icon="down"></i></button>
+      <div id="recent" hidden></div>
+    </div>
+  </div>
+</template>
+<dialog id="dialog"></dialog><div id="toast" role="status" hidden></div>
+<script type="module" src="./app.mjs"></script>
+</body>
+</html>

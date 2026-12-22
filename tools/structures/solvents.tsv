@@ -1,0 +1,85 @@
+solvWater	水	Water	O	-
+solvMethanol	甲醇	Methanol (MeOH)	CO	-
+solvEthanol	乙醇	Ethanol (EtOH)	CCO	-
+solvAcetonitrile	乙腈	Acetonitrile (ACN, MeCN)	CC#N	-
+solvAcetone	丙酮	Acetone	CC(=O)C	-
+solvDichloromethane	二氯甲烷	Dichloromethane (DCM)	ClCCl	-
+solvChloroform	氯仿	Chloroform (Trichloromethane)	ClC(Cl)Cl	-
+solvBenzene	苯	Benzene	c1ccccc1	-
+solvToluene	甲苯	Toluene	Cc1ccccc1	-
+solvPyridine	吡啶	Pyridine	n1ccccc1	-
+solvTetrahydrofuran	四氢呋喃	Tetrahydrofuran (THF)	C1CCOC1	-
+solvDiethylEther	乙醚	Diethyl ether (Et2O)	CCOCC	-
+solvDimethylSulfoxide	二甲基亚砜	Dimethyl sulfoxide (DMSO)	CS(=O)C	-
+solvHexane	正己烷	n-Hexane	CCCCCC	-
+solvEthylAcetate	乙酸乙酯	Ethyl acetate (EtOAc)	CC(=O)OCC	-
+solvCarbonTetrachloride	四氯化碳	Carbon tetrachloride	ClC(Cl)(Cl)Cl	-
+solvDichloroethane	1,2-二氯乙烷	1,2-Dichloroethane (DCE)	ClCCCl	-
+solvChlorobenzene	氯苯	Chlorobenzene	Clc1ccccc1	-
+solvFluorobenzene	氟苯	Fluorobenzene	Fc1ccccc1	-
+solvBromobenzene	溴苯	Bromobenzene	Brc1ccccc1	-
+solvCyclohexane	环己烷	Cyclohexane	C1CCCCC1	-
+solvCyclopentane	环戊烷	Cyclopentane	C1CCCC1	-
+solvPentane	正戊烷	n-Pentane	CCCCC	-
+solvHeptane	正庚烷	n-Heptane	CCCCCCC	-
+solvOctane	正辛烷	n-Octane	CCCCCCCC	-
+solvNitromethane	硝基甲烷	Nitromethane	C[N+](=O)[O-]	-
+solvNitrobenzene	硝基苯	Nitrobenzene	O=[N+]([O-])c1ccccc1	-
+solvEthylbenzene	乙苯	Ethylbenzene	CCc1ccccc1	-
+solvOrthoXylene	邻二甲苯	o-Xylene	Cc1ccccc1C	-
+solvMetaXylene	间二甲苯	m-Xylene	Cc1cccc(C)c1	-
+solvOrthoDichlorobenzene	邻二氯苯	o-Dichlorobenzene	Clc1ccccc1Cl	-
+solvAniline	苯胺	Aniline	Nc1ccccc1	-
+solvBenzonitrile	苯甲腈	Benzonitrile	N#Cc1ccccc1	-
+solvIsopropanol	异丙醇	2-Propanol (Isopropanol, IPA)	CC(O)C	-
+solvButanol	正丁醇	1-Butanol	CCCCO	-
+solvSecButanol	仲丁醇	2-Butanol	CC(O)CC	-
+solvTertButanol	叔丁醇	tert-Butanol (2-Methyl-2-propanol)	CC(C)(C)O	-
+solvOctanol	正辛醇	1-Octanol	CCCCCCCCO	-
+solvFormicAcid	甲酸	Formic acid	O=CO	-
+solvAceticAcid	乙酸	Acetic acid (AcOH)	CC(=O)O	-
+solvFormamide	甲酰胺	Formamide	NC=O	-
+solvButanone	丁酮	2-Butanone (Methyl ethyl ketone, MEK)	CC(=O)CC	-
+solvCarbonDisulfide	二硫化碳	Carbon disulfide	S=C=S	-
+solvPropanol	正丙醇	1-Propanol	CCCO	-
+solvIsobutanol	异丁醇	Isobutanol (2-Methyl-1-propanol)	CC(C)CO	-
+solvPentanol	正戊醇	1-Pentanol	CCCCCO	-
+solvIsoamylAlcohol	异戊醇	Isoamyl alcohol (3-Methyl-1-butanol)	CC(C)CCO	-
+solvBenzylAlcohol	苯甲醇	Benzyl alcohol	OCc1ccccc1	-
+solvEthyleneGlycol	乙二醇	Ethylene glycol (EG)	OCCO	-
+solvPropyleneGlycol	1,2-丙二醇	Propylene glycol (PG)	CC(O)CO	-
+solvGlycerol	甘油	Glycerol (Glycerin)	OCC(O)CO	-
+solvCyclohexanol	环己醇	Cyclohexanol	OC1CCCCC1	-
+solvTrifluoroethanol	2,2,2-三氟乙醇	2,2,2-Trifluoroethanol (TFE)	OCC(F)(F)F	-
+solvHexafluoroisopropanol	六氟异丙醇	Hexafluoroisopropanol (HFIP)	OC(C(F)(F)F)C(F)(F)F	-
+solvDimethylformamide	N,N-二甲基甲酰胺	N,N-Dimethylformamide (DMF)	CN(C)C=O	-
+solvDimethylacetamide	N,N-二甲基乙酰胺	N,N-Dimethylacetamide (DMAc)	CC(=O)N(C)C	-
+solvMethylpyrrolidone	N-甲基吡咯烷酮	N-Methyl-2-pyrrolidone (NMP)	CN1CCCC1=O	-
+solvButyrolactone	γ-丁内酯	Gamma-butyrolactone (GBL)	O=C1OCCC1	-
+solvPropyleneCarbonate	碳酸丙烯酯	Propylene carbonate (PC)	CC1COC(=O)O1	-
+solvEthyleneCarbonate	碳酸乙烯酯	Ethylene carbonate (EC)	O=C1OCCO1	-
+solvDioxane	1,4-二氧六环	1,4-Dioxane	O1CCOCC1	-
+solvMethylTertButylEther	甲基叔丁基醚	Methyl tert-butyl ether (MTBE)	COC(C)(C)C	-
+solvMethyltetrahydrofuran	2-甲基四氢呋喃	2-Methyltetrahydrofuran (2-MeTHF)	CC1CCCO1	-
+solvDiisopropylEther	异丙醚	Diisopropyl ether (DIPE)	CC(C)OC(C)C	-
+solvGlyme	乙二醇二甲醚	1,2-Dimethoxyethane (Glyme, DME)	COCCOC	-
+solvDiglyme	二乙二醇二甲醚	Diethylene glycol dimethyl ether (Diglyme)	COCCOCCOC	-
+solvAnisole	苯甲醚	Anisole (Methoxybenzene)	COc1ccccc1	-
+solvSulfolane	环丁砜	Sulfolane	O=S1(=O)CCCC1	-
+solvMethylAcetate	乙酸甲酯	Methyl acetate (MeOAc)	CC(=O)OC	-
+solvButylAcetate	乙酸正丁酯	n-Butyl acetate	CC(=O)OCCCC	-
+solvIsopropylAcetate	乙酸异丙酯	Isopropyl acetate	CC(=O)OC(C)C	-
+solvDiethylCarbonate	碳酸二乙酯	Diethyl carbonate (DEC)	CCOC(=O)OCC	-
+solvDimethylCarbonate	碳酸二甲酯	Dimethyl carbonate (DMC)	COC(=O)OC	-
+solvCyclohexanone	环己酮	Cyclohexanone	O=C1CCCCC1	-
+solvMethylIsobutylKetone	甲基异丁基酮	Methyl isobutyl ketone (MIBK)	CC(=O)CC(C)C	-
+solvParaXylene	对二甲苯	p-Xylene	Cc1ccc(C)cc1	-
+solvMesitylene	均三甲苯	Mesitylene (1,3,5-Trimethylbenzene)	Cc1cc(C)cc(C)c1	-
+solvBenzotrifluoride	三氟甲苯	Benzotrifluoride (Trifluorotoluene)	FC(F)(F)c1ccccc1	-
+solvTrifluoroaceticAcid	三氟乙酸	Trifluoroacetic acid (TFA)	O=C(O)C(F)(F)F	-
+solvTriethylamine	三乙胺	Triethylamine (Et3N, TEA)	CCN(CC)CC	-
+solvBenzoicAcid	苯甲酸	Benzoic acid	O=C(O)c1ccccc1	-
+solvBenzaldehyde	苯甲醛	Benzaldehyde	O=Cc1ccccc1	-
+solvPhenol	苯酚	Phenol	Oc1ccccc1	-
+solvAcetamide	乙酰胺	Acetamide	CC(=O)N	-
+solvAcetophenone	苯乙酮	Acetophenone	CC(=O)c1ccccc1	-

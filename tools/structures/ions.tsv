@@ -1,0 +1,32 @@
+ionLithium	锂离子	Lithium ion	[Li+]	-	1
+ionSodium	钠离子	Sodium ion	[Na+]	-	1
+ionPotassium	钾离子	Potassium ion	[K+]	-	1
+ionMagnesium	镁离子	Magnesium ion	[Mg+2]	-	1
+ionCalcium	钙离子	Calcium ion	[Ca+2]	-	1
+ionAluminium	铝离子	Aluminium ion	[Al+3]	-	1
+ionZinc	锌离子	Zinc(II) ion	[Zn+2]	-	1
+ionSilver	银离子	Silver(I) ion	[Ag+]	-	1
+ionAmmonium	铵根离子	Ammonium	[NH4+]	-	1
+ionHydronium	水合氢离子	Hydronium	[OH3+]	-	1
+ionFluoride	氟离子	Fluoride	[F-]	-	1
+ionChloride	氯离子	Chloride	[Cl-]	-	1
+ionBromide	溴离子	Bromide	[Br-]	-	1
+ionIodide	碘离子	Iodide	[I-]	-	1
+ionHydroxide	氢氧根离子	Hydroxide	[OH-]	-	1
+ionHydrosulfide	硫氢根离子	Hydrosulfide	[SH-]	-	1
+ionCarbonate	碳酸根离子	Carbonate	O=C([O-])[O-]	-	1
+ionBicarbonate	碳酸氢根离子	Bicarbonate	OC(=O)[O-]	-	1
+ionNitrate	硝酸根离子	Nitrate	O=[N+]([O-])[O-]	-	1
+ionNitrite	亚硝酸根离子	Nitrite	O=N[O-]	-	1
+ionSulfate	硫酸根离子	Sulfate	O=S(=O)([O-])[O-]	-	1
+ionHydrogenSulfate	硫酸氢根离子	Hydrogen sulfate	OS(=O)(=O)[O-]	-	1
+ionSulfite	亚硫酸根离子	Sulfite	O=S([O-])[O-]	-	1
+ionPhosphate	磷酸根离子	Phosphate	O=P([O-])([O-])[O-]	-	1
+ionHydrogenPhosphate	磷酸氢根离子	Hydrogen phosphate	OP(=O)([O-])[O-]	-	1
+ionDihydrogenPhosphate	磷酸二氢根离子	Dihydrogen phosphate	OP(=O)(O)[O-]	-	1
+ionHypochlorite	次氯酸根离子	Hypochlorite	[O-]Cl	-	1
+ionThiocyanate	硫氰酸根离子	Thiocyanate	N#C[S-]	-	1
+ionTetrafluoroborate	四氟硼酸根离子	Tetrafluoroborate	F[B-](F)(F)F	-	1
+ionFormate	甲酸根离子	Formate	O=C[O-]	-	1
+ionAcetate	乙酸根离子	Acetate	CC(=O)[O-]	-	1
+ionOxalate	草酸根离子	Oxalate	O=C([O-])C(=O)[O-]	-	1

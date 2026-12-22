@@ -1,0 +1,26 @@
+sugarAlphaGlucose	α-D-吡喃葡萄糖	alpha-D-Glucopyranose (glucose)	OC[C@H]1O[C@H](O)[C@H](O)[C@@H](O)[C@@H]1O	-
+sugarBetaGlucose	β-D-吡喃葡萄糖	beta-D-Glucopyranose (glucose)	OC[C@H]1O[C@@H](O)[C@H](O)[C@@H](O)[C@@H]1O	-
+sugarBetaFructofuranose	β-D-呋喃果糖	beta-D-Fructofuranose (fructose)	OC[C@H]1O[C@](O)(CO)[C@@H](O)[C@@H]1O	-
+sugarBetaFructopyranose	β-D-吡喃果糖	beta-D-Fructopyranose (fructose)	OC[C@@]1(O)OC[C@@H](O)[C@@H](O)[C@@H]1O	-
+sugarAlphaMannose	α-D-吡喃甘露糖	alpha-D-Mannopyranose (mannose)	OC[C@H]1O[C@H](O)[C@@H](O)[C@@H](O)[C@@H]1O	-
+sugarBetaMannose	β-D-吡喃甘露糖	beta-D-Mannopyranose (mannose)	OC[C@H]1O[C@@H](O)[C@@H](O)[C@@H](O)[C@@H]1O	-
+sugarAlphaGalactose	α-D-吡喃半乳糖	alpha-D-Galactopyranose (galactose)	OC[C@H]1O[C@H](O)[C@H](O)[C@@H](O)[C@H]1O	-
+sugarBetaGalactose	β-D-吡喃半乳糖	beta-D-Galactopyranose (galactose)	OC[C@H]1O[C@@H](O)[C@H](O)[C@@H](O)[C@H]1O	-
+sugarAlphaRibose	α-D-呋喃核糖	alpha-D-Ribofuranose (ribose)	OC[C@H]1O[C@H](O)[C@H](O)[C@@H]1O	-
+sugarBetaRibose	β-D-呋喃核糖	beta-D-Ribofuranose (ribose)	OC[C@H]1O[C@@H](O)[C@H](O)[C@@H]1O	-
+sugarAlphaXylose	α-D-吡喃木糖	alpha-D-Xylopyranose (xylose)	O[C@@H]1CO[C@H](O)[C@H](O)[C@H]1O	-
+sugarBetaXylose	β-D-吡喃木糖	beta-D-Xylopyranose (xylose)	O[C@@H]1CO[C@@H](O)[C@H](O)[C@H]1O	-
+sugarAlphaArabinose	α-L-吡喃阿拉伯糖	alpha-L-Arabinopyranose (arabinose)	O[C@H]1CO[C@@H](O)[C@H](O)[C@H]1O	-
+sugarAlphaFucose	α-L-吡喃岩藻糖	alpha-L-Fucopyranose (fucose)	C[C@@H]1O[C@@H](O)[C@@H](O)[C@H](O)[C@@H]1O	-
+sugarBetaFucose	β-L-吡喃岩藻糖	beta-L-Fucopyranose (fucose)	C[C@@H]1O[C@H](O)[C@@H](O)[C@H](O)[C@@H]1O	-
+sugarAlphaRhamnose	α-L-吡喃鼠李糖	alpha-L-Rhamnopyranose (rhamnose)	C[C@@H]1O[C@@H](O)[C@H](O)[C@H](O)[C@H]1O	-
+sugarBetaGlucosamine	β-D-吡喃葡萄糖胺	2-Amino-2-deoxy-beta-D-glucopyranose (glucosamine)	N[C@H]1[C@H](O)O[C@H](CO)[C@@H](O)[C@@H]1O	-
+sugarBetaGlcNac	N-乙酰-β-D-吡喃葡萄糖胺	N-Acetyl-beta-D-glucosamine (GlcNAc)	CC(=O)N[C@H]1[C@H](O)O[C@H](CO)[C@@H](O)[C@@H]1O	-
+sugarAlphaGlucuronicAcid	α-D-吡喃葡萄糖醛酸	alpha-D-Glucopyranuronic acid	O[C@H]1O[C@@H]([C@@H](O)[C@H](O)[C@H]1O)C(O)=O	-
+sugarSucrose	蔗糖	Sucrose	OC[C@H]1O[C@@](CO)(O[C@H]2O[C@H](CO)[C@@H](O)[C@H](O)[C@H]2O)[C@@H](O)[C@@H]1O	-
+sugarBetaMaltose	β-麦芽糖	beta-Maltose	OC[C@H]1O[C@H](O[C@H]2[C@H](O)[C@@H](O)[C@H](O)O[C@@H]2CO)[C@H](O)[C@@H](O)[C@@H]1O	-
+sugarTrehalose	α,α-海藻糖	alpha,alpha-Trehalose	OC[C@H]1O[C@H](O[C@H]2O[C@H](CO)[C@@H](O)[C@H](O)[C@H]2O)[C@H](O)[C@@H](O)[C@@H]1O	-
+sugarXylitol	木糖醇	Xylitol	OC[C@@H](O)[C@H](O)[C@@H](O)CO	-
+sugarSorbitol	D-山梨糖醇	D-Sorbitol (glucitol)	OC[C@H](O)[C@@H](O)[C@H](O)[C@H](O)CO	-
+sugarMannitol	D-甘露糖醇	D-Mannitol	OC[C@@H](O)[C@@H](O)[C@H](O)[C@H](O)CO	-
+sugarMyoInositol	肌醇	myo-Inositol	O[C@@H]1[C@H](O)[C@H](O)[C@@H](O)[C@H](O)[C@H]1O	-

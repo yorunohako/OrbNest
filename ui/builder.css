@@ -1,0 +1,92 @@
+#builder { display:none }
+#work.build { grid-template-columns:minmax(0,1fr) clamp(304px,25vw,364px); grid-template-rows:minmax(0,1fr) }
+#work.build > #builder {
+  --pad:clamp(14px,1.35vw,21px);
+  display:flex; flex-direction:column; min-height:0; min-width:0;
+  background:linear-gradient(140deg,#f9f9f8,#f4f4f3); border-left:1px solid var(--line);
+  font-size:13px;
+}
+#builder :is(button,input,select) { padding:6px 9px; min-width:0; font-size:12.5px; gap:5px }
+#builder :is(button,input,select):focus-visible { outline-offset:0 }
+#builder .outline:hover:enabled { background:#fafafa; border-color:#aaaeb3 }
+#builder :is(.outline,.primary) { font-weight:500; box-shadow:0 1px 2px #00000007 }
+#builder .bc-row { display:flex; gap:6px; align-items:center }
+#builder small, #builder p { color:var(--muted); font-size:12px; line-height:1.55 }
+#builder .bc-row small { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+#builder .bc-brief { display:none }
+#builder .bc-head { padding:var(--pad) var(--pad) 0; border-bottom:1px solid var(--line) }
+#builder .bc-head .bc-row button { padding:5px; color:#4b4e53 }
+#builder .bc-copy { margin-top:11px; padding:12px; border:1px solid var(--line); background:white; border-radius:12px }
+#builder .bc-copy button { width:100%; margin-top:8px }
+#builder .bc-switch { display:flex; background:#2021270e; border-radius:10px; padding:3px; margin-top:12px }
+#builder .bc-switch button { flex:1; padding:5px; font-weight:500 }
+#builder .bc-switch [aria-pressed=true] { background:white; box-shadow:0 1px 4px #14152020,0 0 0 1px #10111608; font-weight:600 }
+#builder .bc-selection { min-height:46px; margin-inline:-4px }
+#builder .bc-selection .bc-ids { flex:1 }
+#builder .bc-selection button[aria-pressed=true] { background:#22252a0d; color:var(--ink) }
+#builder .bc-selection button svg { width:15px; height:15px }
+#builder .bc-body { overflow:auto; min-height:0; overscroll-behavior:contain; flex:1; scrollbar-gutter:stable }
+#builder [data-view] { border:none; padding:0 calc(var(--pad) - 6px) 0 var(--pad); min-inline-size:0; margin:0 }
+#builder .bc-part { padding:17px 0 }
+#builder .bc-part+.bc-part { border-top:1px solid var(--line) }
+#builder .bc-part :is(.bc-row,.bc-xyz,.bc-frags,.bc-bonds,p)+* { margin-top:10px }
+#builder .bc-part h3 { white-space:nowrap; margin-right:4px }
+#builder [data-view=build] .bc-part .bc-row button { flex:1; padding-inline:4px }
+#builder [data-view=build] .bc-part [data-action=element] { flex:.8; font-size:14px }
+#builder [data-view=build] .bc-part :is([data-action=add],[data-action=tidy]) { flex:1.42 }
+#builder [name=fragments] { padding:4px 6px; border-radius:7px }
+#builder .bc-frags { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px }
+#builder .bc-frags button { flex-direction:column; padding:9px 0 7px; font-size:12px; line-height:1.4; background:#fff; border:1px solid var(--line); border-radius:10px; color:#555960 }
+#builder .bc-frags button:hover:enabled { color:var(--ink); border-color:#909399; box-shadow:0 2px 6px #1f232811 }
+#builder .bc-frags span { display:grid; place-items:center; height:21px; font:600 14px "Segoe UI",sans-serif; color:var(--ink) }
+#builder .bc-frags svg { width:22px; height:22px; stroke-width:1.5 }
+#builder .bc-library { width:100%; min-height:34px; color:var(--ink); background:#ffffffc9; border-radius:10px }
+#builder .bc-library svg { width:14px; height:14px }
+#builder .bc-library span { font-size:11px; font-variant-numeric:tabular-nums; color:var(--muted); background:#16191e0c; border-radius:10px; padding:1px 6px }
+#builder .bc-bonds { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:4px }
+#builder .bc-bonds button { padding-inline:0 }
+#builder .bc-bonds [aria-pressed=true] { background:#27292d; color:white; border-color:transparent }
+#builder .bc-bonds [aria-pressed=true]:hover { background:#383b40 }
+#builder [data-view=geo] button { flex-shrink:0 }
+#builder [data-view=geo] p { overflow-wrap:anywhere }
+#builder .bc-xyz { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px }
+#builder .bc-xyz label { color:var(--muted); font-size:11.5px }
+#builder .bc-xyz input { width:100%; margin-top:4px; color:var(--ink); padding-inline:6px }
+#builder input[type=number]::-webkit-inner-spin-button { appearance:none }
+#builder .bc-target label { display:flex; align-items:center; flex:1; min-width:0; white-space:nowrap; gap:8px }
+#builder .bc-target input,#builder .bc-search input { flex:1 }
+#builder .bc-search { padding-top:14px }
+#builder .bc-list-info, #builder .bc-pager { justify-content:space-between; margin:7px 0 }
+#builder .bc-list-info button { padding-right:0 }
+#builder .bc-grid {
+  display:grid; grid-template-columns:30px minmax(0,1.1fr) repeat(3,minmax(0,1fr)); gap:4px; width:100%;
+  padding:7px 4px; text-align:right; font-size:12px; line-height:1.5;
+}
+#builder .bc-columns { color:var(--muted); background:#f2f2f1; position:sticky; top:0; border-bottom:1px solid var(--line); z-index:1 }
+#builder .bc-grid span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+#builder .bc-grid span:first-child { text-align:center }
+#builder .bc-grid span:nth-child(2) { text-align:left; font-weight:600 }
+#builder .bc-atoms button { margin-block:2px }
+#builder .bc-atoms [aria-pressed=true] { background:#2123260d }
+#builder .bc-atoms [aria-pressed=true] span:first-child { background:#27292d; color:white; border-radius:10px }
+#builder .bc-export { padding:12px var(--pad); border-top:1px solid var(--line); background:#fff6; font-weight:550 }
+#builder .bc-export button { min-width:47px; padding:5px 8px; font-size:12px }
+@media(max-height:760px) {
+  #builder .bc-head { padding-top:10px }
+  #builder .bc-switch { margin-top:7px }
+  #builder .bc-selection { min-height:39px }
+  #builder .bc-part { padding:11px 0 }
+  #builder .bc-part :is(.bc-row,.bc-xyz,.bc-frags,.bc-bonds,p)+* { margin-top:7px }
+  #builder .bc-frags button { padding-block:6px; gap:3px }
+  #builder .bc-export { padding-block:9px }
+}
+@media(max-height:680px) {
+  #builder .bc-brief { display:inline }
+  #builder .bc-extended { display:none }
+  #builder [data-view=build] .bc-part { padding-block:7px }
+  #builder [data-view=build] .bc-row+* { margin-top:5px }
+  #builder [data-view=build] button { padding-block:4px }
+  #builder .bc-frags { row-gap:4px }
+  #builder [name=fragments] { padding-block:2px }
+  #builder .bc-export { padding-block:7px }
+}

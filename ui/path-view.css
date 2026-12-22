@@ -1,0 +1,76 @@
+.path-view {
+  --pv-line:#20252d1b;--pv-muted:#646970;
+  display:block; container-type:inline-size; max-width:100%; min-width:0; color:var(--ink,#202329);
+  font-size:13px; line-height:1.55; font-variant-numeric:tabular-nums; overflow-wrap:anywhere;
+}
+.path-view * { box-sizing:border-box; min-width:0 }
+.path-view :is(h2,h3,p) { margin:0 }
+.path-view h2 { font-size:17px }
+.path-view h3 { font-size:14px; font-weight:620 }
+.path-view :is(small,.pv-batch,.pv-check span,.pv-log div,.pv-empty p) { color:var(--pv-muted); font-size:12px }
+.path-view :is(button,input,select) {
+  padding:5px 8px; font:inherit; font-size:12px; color:inherit; border-radius:8px;
+  border:1px solid var(--pv-line); background:#fff; width:auto; height:30px; max-width:100%;
+}
+.path-view :is(button,select):enabled { cursor:pointer }
+.path-view button:hover:enabled { background:#f2f3f4 }
+.path-view :disabled { opacity:.53 }
+.path-view button[data-pv=csv] { background:#25272b; color:white; padding-inline:11px }
+.path-view button[data-pv=csv]:hover { background:#41454a }
+.path-view :is(.pv-head,.pv-bar,.pv-tabs) { display:flex; align-items:center; flex-wrap:wrap; gap:7px }
+.path-view :is(.pv-head,.pv-bar)>span { flex:1 }
+.path-view .pv-head { gap:10px; margin-bottom:14px }
+.path-view .pv-roles { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:12px }
+.path-view .pv-roles label { display:block; font-weight:560; margin:0 }
+.path-view .pv-roles select { display:block; margin:5px 0; width:100%; height:34px; text-overflow:ellipsis; font-weight:400 }
+.path-view .pv-roles small { display:block; font-weight:400; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.path-view .pv-batch { margin:8px 0 14px }
+.path-view .pv-panes { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:12px }
+.path-view .pv-panes>section { padding:15px; background:white; border:1px solid var(--pv-line); border-radius:14px }
+.path-view .pv-scene { display:flex; flex-direction:column; gap:8px }
+.path-view .pv-tabs { background:#eff0f0; padding:3px; gap:2px; border-radius:9px }
+.path-view .pv-tabs button { background:none; border:none; height:26px; padding:3px 10px }
+.path-view .pv-tabs [aria-pressed=true] { background:white; box-shadow:0 1px 5px #17191c1a; font-weight:600 }
+.path-view .pv-stage { flex:1; min-height:235px; position:relative }
+.path-view .pv-stage>div { position:absolute; inset:0 }
+.path-view .pv-stage p { position:absolute; inset:0; display:grid; place-items:center; text-align:center; color:var(--pv-muted) }
+.path-view .pv-readout strong { font-size:13px; font-weight:600 }
+.path-view [data-pv=distance] { border:0; padding:2px; height:24px; color:var(--pv-muted); opacity:1 }
+.path-view .pv-player { gap:4px }
+.path-view .pv-player button { min-width:29px }
+.path-view .pv-player :is([data-pv=prev],[data-pv=next]) { line-height:1; font-size:19px; padding:1px 6px }
+.path-view input[type=range] { flex:1; width:0; height:18px; margin:0 5px; padding:0; accent-color:#24262b; cursor:pointer; border:0 }
+.path-view [data-pv=mode] { flex:1; text-overflow:ellipsis }
+.path-view [data-pv=modes] label { display:flex; align-items:center; gap:5px; font-size:12px; color:var(--pv-muted); white-space:nowrap }
+.path-view .pv-caption { display:block; line-height:1.55 }
+.path-view [data-pv=plot] { display:block; width:100%; height:clamp(190px,18cqw,230px); margin-top:11px }
+.path-view .pv-metrics { display:grid; grid-template-columns:repeat(3,1fr); margin:14px 0 8px; padding:10px 0; border-block:1px solid var(--pv-line) }
+.path-view .pv-metrics div { font-size:12px; color:var(--pv-muted) }
+.path-view .pv-metrics b { font-size:15px; color:var(--ink,#202329); display:block; margin-top:1px; font-weight:590 }
+.path-view .pv-review { margin:16px 0 8px }
+.path-view [data-pv=memo] { width:100%; margin-bottom:6px }
+.path-view .pv-title { margin:19px 0 8px; gap:12px }
+.path-view .pv-check { border-top:1px solid var(--pv-line); display:grid; grid-template-columns:minmax(124px,21%) 56px minmax(0,1fr); align-items:center; padding:9px 0; gap:10px }
+.path-view .pv-check strong,.path-view .pv-log strong { font-weight:560 }
+.path-view .pv-check b { border-radius:7px; font-size:12px; color:#696b6f; background:#eff0f1; text-align:center; font-weight:500; padding:2px }
+.path-view .pv-check b.ok { background:#e8f3ef; color:#236045 }
+.path-view .pv-check b.bad { background:#f8eae7; color:#8c4237 }
+.path-view .pv-warnings { white-space:pre-line; color:#915329; margin:10px 0; font-size:12px }
+.path-view .pv-more { padding:10px 0; border-top:1px solid var(--pv-line) }
+.path-view .pv-more summary { cursor:pointer; font-weight:580 }
+.path-view .pv-log { padding:12px 0; user-select:text }
+.path-view .pv-log+.pv-log { border-top:1px solid var(--pv-line) }
+.path-view .pv-log code { font:12px/1.6 Consolas,monospace; display:block; margin:4px 0 }
+.path-view .pv-empty { text-align:center; padding:65px 20px; display:grid; gap:8px }
+@container (max-width:855px) {
+  .path-view .pv-roles { grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px 12px }
+  .path-view .pv-roles label:nth-child(4) { grid-column:2 }
+  .path-view .pv-panes { gap:8px }
+  .path-view .pv-panes>section { padding:11px }
+}
+@container (max-width:630px) {
+  .path-view .pv-panes { grid-template-columns:1fr }
+  .path-view .pv-roles { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .path-view .pv-roles label:first-child { grid-column:1 / -1 }
+  .path-view .pv-roles label:nth-child(4) { grid-column:auto }
+}

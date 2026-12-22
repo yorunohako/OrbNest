@@ -1,0 +1,21 @@
+radHydrogen	氢原子	Hydrogen atom	[H]	-	2
+radOxygen	氧原子（三重态）	Triplet oxygen atom	[O]	-	3
+radChlorine	氯原子	Chlorine atom	[Cl]	-	2
+radHydroxyl	羟基自由基	Hydroxyl radical	[OH]	-	2
+radHydroperoxyl	氢过氧自由基	Hydroperoxyl radical	O[O]	-	2
+radSuperoxide	超氧阴离子自由基	Superoxide radical anion	[O-][O]	-	2
+radNitricOxide	一氧化氮	Nitric oxide	[N]=O	-	2
+radNitrogenDioxide	二氧化氮	Nitrogen dioxide	[O]N=O	-	2
+radAmino	氨基自由基	Amino radical	[NH2]	-	2
+radMethyl	甲基自由基	Methyl radical	[CH3]	-	2
+radEthyl	乙基自由基	Ethyl radical	C[CH2]	-	2
+radAllyl	烯丙基自由基	Allyl radical	C=C[CH2]	-	2
+radMethoxy	甲氧基自由基	Methoxy radical	C[O]	-	2
+radEthoxy	乙氧基自由基	Ethoxy radical	CC[O]	-	2
+radMethylperoxyl	甲基过氧自由基	Methylperoxyl radical	CO[O]	-	2
+radHydroxymethyl	羟甲基自由基	Hydroxymethyl radical	O[CH2]	-	2
+radFormyl	甲酰基自由基	Formyl radical	[CH]=O	-	2
+radAcetyl	乙酰基自由基	Acetyl radical	C[C]=O	-	2
+radPhenyl	苯基自由基	Phenyl radical	[c]1ccccc1	-	2
+radBenzyl	苄基自由基	Benzyl radical	[CH2]c1ccccc1	-	2
+radPhenoxyl	苯氧自由基	Phenoxyl radical	[O]c1ccccc1	-	2

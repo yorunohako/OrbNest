@@ -1,0 +1,74 @@
+.energy-profile {
+  --ep-line: var(--line,#dcdfe3);
+  --ep-muted: var(--muted,#666b72);
+  container-type: inline-size;
+  background: white;
+  color: var(--ink,#202329);
+  min-width: 0;
+  padding: 14px 16px 20px;
+  font-size: 13px;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.energy-profile *, .energy-profile { box-sizing: border-box }
+.energy-profile * { min-width: 0 }
+.energy-profile [hidden] { display: none !important }
+.energy-profile :is(h3,h4,p) { margin: 0 }
+.energy-profile h3 { font-size: 16px; margin-right: 5px; font-weight: 620 }
+.energy-profile :is(.ep-tools,.ep-actions,.ep-group-head,.ep-term,.ep-metrics,.ep-metrics>div) {
+  display: flex; align-items: center; gap: 7px;
+}
+.energy-profile .ep-tools { flex-wrap: wrap }
+.energy-profile .ep-actions { margin-left: auto }
+.energy-profile :is(button,select,input) {
+  background: white; border: 1px solid var(--ep-line); border-radius: 8px; color: inherit;
+  padding: 5px 8px; height: 32px; font: inherit; text-overflow: ellipsis;
+}
+.energy-profile :is(button,select) { cursor: pointer }
+.energy-profile button:hover:enabled { background: #f2f3f4 }
+.energy-profile button:disabled { cursor: default; opacity: .42 }
+.energy-profile :is(button,select,input):focus-visible { outline: 2px solid #8298b0; outline-offset: 1px }
+.energy-profile .ep-actions [data-energy-csv] { background: #25282c; color: #fff; border-color: transparent }
+.energy-profile .ep-actions [data-energy-csv]:hover:enabled { background: #3b4046 }
+.energy-profile :is(.ep-intro,.ep-warnings,small,.ep-sources p,h4) { color: var(--ep-muted); font-size: 12px }
+.energy-profile .ep-intro { margin: 9px 0 12px }
+.energy-profile .ep-groups {
+  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); gap: 9px;
+}
+.energy-profile .ep-group {
+  padding: 7px 10px 11px; border-radius: 11px; background: #f6f7f8; border: 1px solid #1d233009;
+}
+.energy-profile .ep-group-head { justify-content: space-between; min-height: 28px; margin-bottom: 5px }
+.energy-profile .ep-group button {
+  height: 26px; border: 0; background: transparent; padding: 2px 3px; color: #525a64; font-size: 12px;
+}
+.energy-profile .ep-group button:hover:enabled { background: #222e3710; color: var(--ink,#202329) }
+.energy-profile .ep-term + .ep-term { margin-top: 6px }
+.energy-profile .ep-term select { flex: 1; width: 0; padding: 4px; font-size: 12px }
+.energy-profile .ep-term input { width: 46px; padding: 3px 4px; text-align: center }
+.energy-profile .ep-term button { font-size: 18px; flex: none }
+.energy-profile .ep-status:not(:empty) {
+  background: #fcf8f2; border-radius: 9px; padding: 9px 12px; margin-top: 12px; color: #82511f;
+}
+.energy-profile .ep-metrics { gap: 0; margin-top: 16px; border-block: 1px solid var(--ep-line); padding: 10px 0 }
+.energy-profile .ep-metrics div { flex: 1; padding: 0 12px; justify-content: center; align-items: baseline; flex-wrap: wrap }
+.energy-profile .ep-metrics div + div { border-left: 1px solid var(--ep-line) }
+.energy-profile .ep-metrics strong { font: 600 19px "Segoe UI",sans-serif; letter-spacing: -.4px }
+.energy-profile canvas { display: block; width: 100%; height: 202px; margin: 10px 0 }
+.energy-profile .ep-warnings { padding: 8px 12px; border-radius: 8px; background: #f7f7f6 }
+.energy-profile .ep-sources:not(:empty) { margin-top: 17px }
+.energy-profile h4 { font-weight: 500; padding-bottom: 7px }
+.energy-profile details { border-top: 1px solid var(--ep-line) }
+.energy-profile summary { display: flex; gap: 8px; align-items: center; cursor: pointer; padding: 8px 0 }
+.energy-profile summary::before { content: '›'; color: var(--ep-muted); font-size: 16px; line-height: 1 }
+.energy-profile details[open] summary::before { transform: rotate(90deg) }
+.energy-profile summary span:first-child { flex: 1 }
+.energy-profile summary span:last-child { font-family: Consolas,monospace; flex: none }
+.energy-profile pre { margin: 6px 0 12px; font: 12px/1.55 Consolas,monospace; white-space: pre-wrap; user-select: text }
+@container (max-width: 730px) {
+  .energy-profile .ep-group { padding-inline: 6px }
+  .energy-profile .ep-term { gap: 3px }
+  .energy-profile .ep-metrics div { padding: 0 5px; gap: 4px }
+  .energy-profile .ep-metrics strong { font-size: 17px }
+}
