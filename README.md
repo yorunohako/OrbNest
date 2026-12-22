@@ -61,6 +61,21 @@ OrbNest 在 Windows 本机运行。建模、编写 Gaussian 输入和查看已�
 
 ---
 
-[从源码构建](docs/BUILD.md) · [图标与数据来源](docs/sources.md) · [第三方声明](notices/README.md) · [MIT 许可](LICENSE) · [反馈问题](https://github.com/yorunohako/OrbNest/issues) · [MolNest](https://github.com/yorunohako/MolNest)
+[从源码构建](docs/BUILD.md) · [图标与数据来源](docs/sources.md) · [反馈问题](https://github.com/yorunohako/OrbNest/issues) · [MolNest](https://github.com/yorunohako/MolNest)
 
-OrbNest 是独立项目，与 Gaussian, Inc. 无隶属关系。自有代码采用 MIT 许可。下载包不含 Gaussian 程序或许可证。
+## 第三方组件与开源协议
+
+OrbNest 自有代码采用 [MIT 许可](LICENSE)。感谢以下开源项目的贡献。各组件保留各自的版权和许可。
+
+| 用途 | 组件及许可 |
+| --- | --- |
+| 桌面界面与文件选择 | Tauri 可选用 MIT 或 Apache-2.0，rfd 采用 MIT |
+| 本地任务与文件处理 | [Rust 标准库](notices/COPYRIGHT-library.html) 主要采用 MIT 或 Apache-2.0，另有注明的部分适用各自条款 |
+| 界面渲染 | [WebView2 加载器](notices/WebView2-SDK.txt)采用 BSD-3-Clause，[Rust 绑定](notices/webview2-rs.txt)采用 MIT。WebView2 运行时由系统提供 |
+| 分子结构库 | [RDKit](notices/RDKit.txt) 采用 BSD-3-Clause，用于预生成二维结构图和三维初始坐标。便携包不含 RDKit 或 Python 运行环境 |
+
+[第三方许可索引与 MPL-2.0 组件源码](notices/README.md) · [Rust 依赖清单与许可原文](notices/rust-notices.txt)
+
+再分发便携版时，请保留 `LICENSE` 和完整的 `notices` 目录。
+
+OrbNest 是独立项目，与 Gaussian, Inc. 无隶属关系。便携包不含 Gaussian 16 或其许可证。运行计算需自行安装 Gaussian 16 for Windows 并取得相应授权。
