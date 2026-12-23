@@ -1,5 +1,6 @@
 # Local installation, caches and generated artifacts
 /Data/
+/Data-v1/
 /Projects/
 /Verification/
 /out/
@@ -65,8 +66,8 @@ Thumbs.db
 *.sqlite*
 *.db
 *.png
-!docs/images/builder.png
-!docs/images/library.png
-!docs/images/workflow.png
+!docs/images/water-*.png
+!docs/images/guide-*.png
+!docs/images/modes.png
 !docs/images/orbnest.png
 !docs/images/orbnest-dark.png

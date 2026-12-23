@@ -58,9 +58,24 @@ async function exercise(browser) {
     assert.match(await status.innerText(),pattern)
     assert.equal(await preview.textContent(),'')
   }
+  let copyName
   const save = async (button, extension) => {
+    // 首次确认另存后，即使撤销专项，后续保存也应指向 1.0 副本。
+    if (extension === '.orbp' && !copyName) {
+      await button.click()
+      button = $('#dialog[open]').filter({hasText:'另存 1.0 副本'}).getByRole('button',{name:'另存副本'})
+    }
     const [download] = await Promise.all([page.waitForEvent('download'), button.click()])
-    assert.ok(download.suggestedFilename().toLowerCase().endsWith(extension))
+    const name = download.suggestedFilename()
+    assert.ok(name.toLowerCase().endsWith(extension))
+    if (extension === '.orbp') {
+      assert.notEqual(name,'fixture.orbp','专项保存不能覆盖旧项目')
+      if (!copyName) {
+        assert.match(name,/ - 1\.0\.orbp$/i)
+        copyName = name
+      }
+      assert.equal(name,copyName,'撤销后仍应保存到同一个 1.0 副本')
+    }
     return fs.readFileSync(await download.path(),'utf8')
   }
   const exportInput = async () => lf(await save($('#panel .export-input'),'.gjf'))
@@ -93,6 +108,7 @@ async function exercise(browser) {
     assert.equal(await exportInput(),expected)
     const text = await save($('#save'),'.orbp')
     const project = JSON.parse(text)
+    assert.equal(project.version,3)
     const {visual} = project.steps.find(s => s.id === project.activeId)
     assert.equal(visual.id,id)
     assert.ok(visual.state && typeof visual.state === 'object')

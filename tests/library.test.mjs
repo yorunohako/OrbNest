@@ -58,6 +58,21 @@ test('离线工作台从空项目浏览结构库、插入、连接、撤销、�
   await click('[data-preview="3d"]')
   const canvas = $('.lib-picture canvas')
   await canvas.waitFor()
+  const pixels = async () => {
+    await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))))
+    return canvas.evaluate(c=>c.toDataURL())
+  }
+  const original=await pixels(), rect=await canvas.boundingBox()
+  for(const button of ['middle','right','left']){
+    const y=rect.y+rect.height*(button==='right' ? .25 : .5)
+    await page.mouse.move(rect.x+rect.width/2,y)
+    await page.mouse.down({button})
+    await page.mouse.move(rect.x+rect.width/2+23,y+7)
+    await page.mouse.up({button})
+    assert.ok((await pixels())!==original,button+' 应改变预览')
+    await canvas.press('0')
+    assert.ok((await pixels())===original,'应恢复预览')
+  }
   await canvas.press('ArrowRight')
   await canvas.press('0')
   await snap('preview')

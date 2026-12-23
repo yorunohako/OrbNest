@@ -2102,7 +2102,7 @@ checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 
 [[package]]
 name = "orbnest"
-version = "0.5.0"
+version = "1.0.0"
 dependencies = [
  "rfd",
  "serde",
@@ -2111,6 +2111,8 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tempfile",
+ "windows",
+ "windows-core",
  "windows-sys 0.61.2",
 ]
 

@@ -2,14 +2,14 @@
 //! 始终先拿快照锁，再非阻塞地检查执行权。运行 Gaussian 期间释放快照锁。
 use crate::{
     capacity::{self, reservation_mib, Capacity},
-    solver::{self, Resources},
+    solver::{self, CheckpointMode, Resources},
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
     fs::{self, File, TryLockError},
-    io::{ErrorKind, Write},
+    io::{ErrorKind, Read, Write},
     os::windows::{
         fs::{MetadataExt, OpenOptionsExt},
         process::CommandExt,
@@ -35,11 +35,15 @@ const MAX_BATCH: usize = 128 * 1024 * 1024;
 pub struct Draft {
     pub key: String,
     pub project: String,
+    pub project_id: Option<String>,
+    pub legacy_project_name: Option<String>,
     pub step_id: String,
     pub name: String,
     pub input: String,
     pub after: Option<String>,
     pub seed: Option<String>,
+    pub seed_step_id: Option<String>,
+    pub restart_from: Option<String>,
     #[serde(default)]
     pub allocation: Option<Resources>,
     #[serde(default)]
@@ -53,6 +57,10 @@ pub struct Draft {
 pub struct Job {
     pub id: String,
     pub project: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legacy_project_name: Option<String>,
     pub step_id: String,
     pub name: String,
     pub status: String,
@@ -63,6 +71,14 @@ pub struct Job {
     pub pid: Option<u32>,
     pub after: Option<String>,
     pub seed: Option<String>,
+    #[serde(default)]
+    pub restart_from: Option<String>,
+    #[serde(skip_deserializing)]
+    pub checkpoint_ready: bool,
+    #[serde(default)]
+    pub checkpoint_issue: Option<String>,
+    #[serde(skip_deserializing)]
+    pub restartable: bool,
     #[serde(default)]
     pub allocation: Option<Resources>,
     #[serde(default)]
@@ -82,7 +98,57 @@ struct Record {
     digest: String,
     checkpoint_digest: Option<String>,
     #[serde(default)]
+    seal: Option<Seal>,
+    #[serde(default)]
+    source: Option<Binding>,
+    // Removing the submitted restart must not make its source restartable again.
+    #[serde(default)]
+    restart_consumed: bool,
+    #[serde(default)]
     launch: Option<Launch>,
+}
+
+// The selected job and step are frozen together when publishing a batch.
+// A sibling may have identical chemistry and still be the wrong source.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+struct Binding {
+    id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    project_id: Option<String>,
+    step_id: String,
+    digest: String,
+}
+
+impl Binding {
+    fn matches_project(
+        &self,
+        source_title: &str,
+        title: &str,
+        project_id: &Option<String>,
+        legacy_name: Option<&str>,
+    ) -> bool {
+        match (&self.project_id, project_id, legacy_name) {
+            (Some(source), Some(target), None) => source == target,
+            (None, None, None) => source_title == title,
+            (None, Some(_), Some(original)) => source_title == original,
+            _ => false,
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Seal {
+    job: Binding,
+    log_digest: String,
+    identity: solver::Identity,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RestartPreview {
+    source_id: String,
+    method: String,
+    input: String,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -95,9 +161,46 @@ impl Record {
     fn parents(&self) -> impl Iterator<Item = &String> {
         self.job.after.iter().chain(self.job.seed.iter())
     }
+
+    fn binding(&self) -> Binding {
+        Binding {
+            id: self.job.id.clone(),
+            project_id: self.job.project_id.clone(),
+            step_id: self.job.step_id.clone(),
+            digest: self.digest.clone(),
+        }
+    }
+
+    fn sealed(&self) -> bool {
+        self.checkpoint_digest.is_some()
+            && self.seal.as_ref().is_some_and(|s| s.job == self.binding())
+    }
+
+    fn restartable(&self) -> bool {
+        !self.restart_consumed
+            && self.sealed()
+            && self.job.checkpoint_mode() == CheckpointMode::None
+            && matches!(
+                self.job.status.as_str(),
+                "cancelled" | "failed" | "interrupted"
+            )
+    }
+
+    fn ready_source(&self) -> bool {
+        self.job.status == "succeeded" && self.sealed()
+    }
 }
 
 impl Job {
+    fn checkpoint_mode(&self) -> CheckpointMode {
+        if self.restart_from.is_some() {
+            CheckpointMode::Restart
+        } else if self.seed.is_some() {
+            CheckpointMode::Inherit
+        } else {
+            CheckpointMode::None
+        }
+    }
     fn finish(&mut self, status: &str, message: &str) {
         self.status = status.into();
         self.message = message.into();
@@ -128,6 +231,14 @@ fn check_path(path: &Path, dir: bool) -> Result<u64> {
     Ok(meta.len())
 }
 
+fn valid_project_id(id: &str) -> bool {
+    id.len() == 36
+        && id.bytes().enumerate().all(|(index, byte)| match index {
+            8 | 13 | 18 | 23 => byte == b'-',
+            _ => byte.is_ascii_hexdigit(),
+        })
+}
+
 fn valid_id(id: &str) -> bool {
     id.strip_prefix("job-")
         .is_some_and(|s| s.len() == 12 && s.bytes().all(|c| c.is_ascii_alphanumeric()))
@@ -138,7 +249,7 @@ pub fn job_dir(root: &Path, id: &str) -> Result<PathBuf> {
     checked_dir(root, id)
 }
 
-fn checked_dir(root: &Path, id: &str) -> Result<PathBuf> {
+pub(crate) fn checked_dir(root: &Path, id: &str) -> Result<PathBuf> {
     if !valid_id(id) {
         return Err("无效的作业编号".into());
     }
@@ -155,18 +266,50 @@ fn checkpoint(root: &Path, id: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn checkpoint_digest(root: &Path, id: &str) -> Result<String> {
-    let path = checkpoint(root, id)?;
-    let mut source = File::options()
+fn verified_file(path: &Path, limit: u64) -> Result<File> {
+    if check_path(path, false)? > limit {
+        return Err("核验文件超出大小限制".into());
+    }
+    let file = File::options()
         .read(true)
         .share_mode(FILE_SHARE_READ)
         .open(path)
         .map_err(error)?;
+    if file.metadata().map_err(error)?.len() > limit {
+        return Err("核验文件超出大小限制".into());
+    }
+    Ok(file)
+}
+
+fn digest_file(file: &mut File) -> Result<String> {
     let mut digest = Sha256::new();
-    if std::io::copy(&mut source, &mut digest).map_err(error)? == 0 {
-        return Err("来源检查点为空".into());
+    if std::io::copy(file, &mut digest).map_err(error)? == 0 {
+        return Err("来源文件为空".into());
     }
     Ok(format!("{:x}", digest.finalize()))
+}
+
+pub(crate) fn verified_source(root: &Path, id: &str) -> Result<File> {
+    let digest = Queue::open(root)?
+        .rows
+        .into_iter()
+        .find(|r| r.job.id == id)
+        .ok_or("找不到该作业")?
+        .digest;
+    checked_source(root, id, &digest)
+}
+
+fn checked_source(root: &Path, id: &str, digest: &str) -> Result<File> {
+    let mut file = verified_file(&checked_dir(root, id)?.join("source.gjf"), MAX_INPUT)?;
+    if digest_file(&mut file)? != digest {
+        return Err("原始输入已改变，不能从该文件重建草稿".into());
+    }
+    Ok(file)
+}
+
+fn checkpoint_digest(root: &Path, id: &str) -> Result<String> {
+    let path = checkpoint(root, id)?;
+    digest_file(&mut verified_file(&path, u64::MAX)?)
 }
 
 fn lock_file(path: PathBuf) -> Result<File> {
@@ -193,8 +336,10 @@ fn spawn_worker() -> Result<()> {
     Ok(())
 }
 
-// 0.2 是数组，0.3 不认识手动预设。旧历史可读，首次提交才升级。
-const SCHEMA: u32 = 4;
+// v5 already binds unfinished jobs to their directory. Retain its format
+// until a submission upgrades the queue. A v5 writer would discard v6 IDs.
+const BOUND_SCHEMA: u32 = 5;
+const SCHEMA: u32 = 6;
 #[derive(Serialize, Deserialize)]
 struct Snapshot<T> {
     schema: u32,
@@ -231,7 +376,7 @@ impl<'a> Queue<'a> {
             } else {
                 let snapshot: Snapshot<Vec<Record>> =
                     serde_json::from_slice(&bytes).map_err(error)?;
-                if !matches!(snapshot.schema, 3 | SCHEMA) {
+                if !matches!(snapshot.schema, 3 | 4 | BOUND_SCHEMA | SCHEMA) {
                     return Err("队列格式版本不支持，请使用匹配的 OrbNest 版本".into());
                 }
                 schema = snapshot.schema;
@@ -254,7 +399,7 @@ impl<'a> Queue<'a> {
             .any(|r| matches!(r.job.status.as_str(), "queued" | "running"))
         {
             let original = recorded_root
-                .filter(|p| schema == SCHEMA && p.is_absolute())
+                .filter(|p| schema >= BOUND_SCHEMA && p.is_absolute())
                 .ok_or("未完成队列已暂停，缺少原作业目录记录。请保留队列文件，回到原位置用创建该队列的 OrbNest 版本处理。")?;
             if original != root {
                 return Err(format!(
@@ -272,21 +417,27 @@ impl<'a> Queue<'a> {
         })
     }
 
-    fn save(&self) -> Result<()> {
+    fn prepare_save(&self) -> Result<NamedTempFile> {
         let mut tmp = NamedTempFile::new_in(self.root).map_err(error)?;
         let bytes = if self.schema == 2 {
             serde_json::to_vec(&self.rows)
         } else {
             serde_json::to_vec(&Snapshot {
                 schema: self.schema,
-                root: (self.schema == SCHEMA).then(|| self.root.to_owned()),
+                root: (self.schema >= BOUND_SCHEMA).then(|| self.root.to_owned()),
                 rows: &self.rows,
             })
         }
         .map_err(error)?;
         tmp.write_all(&bytes).map_err(error)?;
         tmp.as_file().sync_all().map_err(error)?;
-        tmp.persist(self.root.join("queue.json")).map_err(error)?;
+        Ok(tmp)
+    }
+
+    fn save(&self) -> Result<()> {
+        self.prepare_save()?
+            .persist(self.root.join("queue.json"))
+            .map_err(error)?;
         Ok(())
     }
 
@@ -303,7 +454,11 @@ impl<'a> Queue<'a> {
         if !self.rows.iter().any(|r| r.job.status == "queued") || self.claim()?.is_none() {
             return Ok(());
         }
-        let Some(i) = self.ready().first().copied() else {
+        let (ready, changed) = self.ready();
+        if changed && retry {
+            self.save()?;
+        }
+        let Some(i) = ready.first().copied() else {
             return Ok(());
         };
         let at = now();
@@ -356,14 +511,12 @@ impl<'a> Queue<'a> {
         self.save()
     }
 
-    // 即使先提交子步骤，也要先传播所有失败，再按入队次序挑选可执行作业。
-    fn ready(&mut self) -> Vec<usize> {
+    // Propagate terminal failures before looking at capacity. An order edge
+    // needs only process success; inheritance additionally needs a sealed result.
+    fn ready(&mut self) -> (Vec<usize>, bool) {
+        let mut changed = false;
         loop {
-            let states: HashMap<_, _> = self
-                .rows
-                .iter()
-                .map(|r| (&r.job.id, r.job.status.as_str()))
-                .collect();
+            let states: HashMap<_, _> = self.rows.iter().map(|r| (&r.job.id, r)).collect();
             let mut blocked = Vec::new();
             let mut ready = Vec::new();
             for (i, row) in self
@@ -372,21 +525,81 @@ impl<'a> Queue<'a> {
                 .enumerate()
                 .filter(|(_, r)| r.job.status == "queued")
             {
-                if row.parents().all(|id| states.get(id) == Some(&"succeeded")) {
-                    ready.push(i);
-                } else if row.parents().any(|id| {
-                    !matches!(states.get(id), Some(&("succeeded" | "queued" | "running")))
-                }) {
-                    blocked.push(i);
+                let waiting = || -> Result<bool> {
+                    let mut pending = false;
+                    if let Some(id) = &row.job.after {
+                        let parent = states.get(id).ok_or("等待的上游作业不存在")?;
+                        match parent.job.status.as_str() {
+                            "succeeded" => {}
+                            "queued" | "running" => pending = true,
+                            _ => {
+                                return Err(format!(
+                                    "等待的作业「{}」未成功，未运行本步",
+                                    parent.job.name
+                                ))
+                            }
+                        }
+                    }
+                    if row.job.seed.is_some() && row.job.restart_from.is_some() {
+                        return Err("不能同时继承和续算".into());
+                    }
+                    if let Some(id) = row.job.seed.as_ref().or(row.job.restart_from.as_ref()) {
+                        let source = states.get(id).ok_or("找不到原检查点作业")?;
+                        let binding = source.binding();
+                        if row.source.as_ref() != Some(&binding)
+                            || !binding.matches_project(
+                                &source.job.project,
+                                &row.job.project,
+                                &row.job.project_id,
+                                row.job.legacy_project_name.as_deref(),
+                            )
+                            || source.exe != row.exe
+                        {
+                            return Err("检查点来源与入队时的项目、步骤或输入不符".into());
+                        }
+                        if row.job.restart_from.is_some() {
+                            if !source.restartable()
+                                || row.job.legacy_project_name.is_some()
+                                || source.job.step_id != row.job.step_id
+                                || row.job.after.is_some()
+                            {
+                                return Err("原始作业无法续算，请从末态新建草稿".into());
+                            }
+                        } else if matches!(source.job.status.as_str(), "queued" | "running") {
+                            pending = true;
+                        } else if !source.ready_source() {
+                            let reason = source
+                                .job
+                                .checkpoint_issue
+                                .as_deref()
+                                .unwrap_or("作业未成功或缺少检查点核验记录");
+                            return Err(format!("不能继承「{}」。{reason}", source.job.name));
+                        }
+                    } else if row.source.is_some() {
+                        return Err("入队时的来源信息已改变".into());
+                    }
+                    Ok(pending)
+                };
+                match waiting() {
+                    Ok(false) => ready.push(i),
+                    Ok(true) => {}
+                    Err(reason) => blocked.push((i, reason)),
                 }
             }
             if blocked.is_empty() {
-                return ready;
+                // A corrupted queued cycle cannot become runnable by waiting.
+                if ready.is_empty() && !self.rows.iter().any(|r| r.job.status == "running") {
+                    for row in self.rows.iter_mut().filter(|r| r.job.status == "queued") {
+                        row.job
+                            .finish("blocked", "队列依赖形成循环，请核对并重新提交");
+                        changed = true;
+                    }
+                }
+                return (ready, changed);
             }
-            for i in blocked {
-                self.rows[i]
-                    .job
-                    .finish("blocked", "依赖作业未成功，此步骤未运行");
+            changed = true;
+            for (i, reason) in blocked {
+                self.rows[i].job.finish("blocked", &reason);
             }
         }
     }
@@ -411,11 +624,20 @@ fn active_poll(root: &Path, launch: impl FnOnce() -> Result<()>) -> Result<Vec<J
 
 fn jobs(state: Queue<'_>) -> Result<Vec<Job>> {
     let root = state.root;
+    let used: HashSet<_> = state
+        .rows
+        .iter()
+        .filter_map(|r| r.job.restart_from.clone())
+        .collect();
     state
         .rows
         .into_iter()
         .map(|r| {
+            let restartable = r.restartable() && !used.contains(&r.job.id);
+            let ready = r.ready_source();
             let mut job = r.job;
+            job.checkpoint_ready = ready;
+            job.restartable = restartable;
             if job.status == "running" {
                 job.cancel_requested = checked_dir(root, &job.id)?
                     .join("cancel.flag")
@@ -459,6 +681,172 @@ pub fn cancel(root: &Path, id: &str) -> Result<()> {
     }
 }
 
+// Compute the order from the saved graph, not the visible row order. A source
+// may be referenced by both an ordering edge and a checkpoint binding.
+fn deletion_order(rows: &[Record], positions: &HashMap<&str, usize>) -> Result<Vec<usize>> {
+    let mut dependents = vec![0usize; positions.len()];
+    let mut parents = vec![Vec::new(); positions.len()];
+    let mut found = 0;
+    for row in rows {
+        let selected = positions.get(row.job.id.as_str());
+        if selected.is_some() {
+            found += 1;
+            if row.job.pid.is_some()
+                || !matches!(
+                    row.job.status.as_str(),
+                    "succeeded" | "failed" | "cancelled" | "interrupted" | "blocked"
+                )
+            {
+                return Err("仅可删除已结束的作业记录，请等待排队或运行中的作业结束".into());
+            }
+        }
+        for parent in row
+            .parents()
+            .chain(&row.job.restart_from)
+            .chain(row.source.iter().map(|s| &s.id))
+        {
+            let Some(&source) = positions.get(parent.as_str()) else {
+                continue;
+            };
+            let Some(&child) = selected else {
+                return Err(format!(
+                    "下游作业「{}」（{}）仍在引用所选记录。请先删除下游记录，或在结束后一起选择。",
+                    row.job.name, row.job.id
+                ));
+            };
+            dependents[source] += 1;
+            parents[child].push(source);
+        }
+    }
+    if found != positions.len() {
+        return Err("找不到所选作业记录，请刷新任务中心".into());
+    }
+    let mut order: Vec<_> = (0..found).filter(|&i| dependents[i] == 0).collect();
+    for i in 0..found {
+        let &child = order.get(i).ok_or("选中的任务存在循环依赖，已停止删除")?;
+        for &parent in &parents[child] {
+            dependents[parent] -= 1;
+            if dependents[parent] == 0 {
+                order.push(parent);
+            }
+        }
+    }
+    Ok(order)
+}
+
+fn forget_records(rows: &mut Vec<Record>, selected: impl Fn(&str) -> bool) {
+    let mut consumed = HashSet::new();
+    rows.retain(|r| {
+        if !selected(&r.job.id) {
+            return true;
+        }
+        if let Some(parent) = &r.job.restart_from {
+            consumed.insert(parent.clone());
+        }
+        false
+    });
+    for r in rows {
+        if consumed.contains(&r.job.id) {
+            r.restart_consumed = true;
+        }
+    }
+}
+
+fn verify_recycle_source(root: &Path, id: &str, digest: &str) -> Result<()> {
+    // Drop the read handle before the shell moves the directory.
+    checked_source(root, id, digest)
+        .map(drop)
+        .map_err(|e| format!("无法核实作业目录，已保留文件和记录。可改选仅删除记录。{e}"))
+}
+
+// A missing directory can finish an interrupted removal. Never start recycling
+// a directory that was missing at preflight, even if it subsequently appears.
+fn recycle_plan(state: &Queue, positions: &HashMap<&str, usize>) -> Result<Vec<Option<String>>> {
+    let mut digests = vec![None; positions.len()];
+    let selected: HashSet<_> = positions.keys().map(|s| s.to_ascii_lowercase()).collect();
+    let mut seen = HashSet::new();
+    for row in &state.rows {
+        let id = row.job.id.as_str();
+        let folded = id.to_ascii_lowercase();
+        if selected.contains(&folded) && !seen.insert(folded) {
+            return Err("作业目录与另一条记录重名，不能回收文件".into());
+        }
+        let Some(&index) = positions.get(id) else {
+            continue;
+        };
+        let dir = state.root.join(id);
+        solver::local(&dir)?;
+        match fs::symlink_metadata(&dir) {
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            Err(e) => return Err(error(e)),
+            Ok(_) => {
+                verify_recycle_source(state.root, id, &row.digest)?;
+                crate::trash::check_job(state.root, id)?;
+                digests[index] = Some(row.digest.clone());
+            }
+        }
+    }
+    Ok(digests)
+}
+
+/// Keep the queue lock through validation and publication. Never recover,
+/// cancel or wake jobs here, even if their owning worker has disappeared.
+pub(crate) fn delete_many(
+    root: &Path,
+    ids: &[String],
+    delete_files: bool,
+    mut recycle: impl FnMut(&Path, &str) -> Result<()>,
+) -> Result<()> {
+    let mut done = 0;
+    let result: Result<()> = (|| {
+        if ids.is_empty() {
+            return Err("请先选择要删除的任务记录".into());
+        }
+        let mut positions = HashMap::new();
+        for (i, id) in ids.iter().enumerate() {
+            if !valid_id(id) || positions.insert(id.as_str(), i).is_some() {
+                return Err("作业编号无效或重复，请刷新任务中心".into());
+            }
+        }
+        let mut state = Queue::open(root)?;
+        let order = deletion_order(&state.rows, &positions)?;
+        if !delete_files {
+            forget_records(&mut state.rows, |id| positions.contains_key(id));
+            return state.save();
+        }
+        let digests = recycle_plan(&state, &positions)?;
+        // The shell cannot roll back a group of moves. Publish each completed
+        // removal before attempting the next one, downstream jobs first.
+        for index in order {
+            let id = ids[index].as_str();
+            forget_records(&mut state.rows, |key| key == id);
+            let next = state.prepare_save()?;
+            if let Some(digest) = &digests[index] {
+                verify_recycle_source(root, id, digest)?;
+                recycle(root, id).map_err(|e| format!("作业 {id} 回收失败。{e}"))?;
+            }
+            next.persist(root.join("queue.json")).map_err(|e| {
+                if digests[index].is_some() {
+                    format!(
+                        "作业 {id} 的目录已移入回收站，记录仍保留。请从回收站还原目录，或改选仅删除记录重试。{e}"
+                    )
+                } else {
+                    error(e)
+                }
+            })?;
+            done += 1;
+        }
+        Ok(())
+    })();
+    result.map_err(|e| {
+        if ids.len() > 1 {
+            format!("已删除 {done} 条记录，未删除 {} 条。{e}", ids.len() - done)
+        } else {
+            e
+        }
+    })
+}
+
 pub fn submit(root: &Path, exe: &Path, batch: Vec<Draft>) -> Result<Vec<Job>> {
     publish(root, exe, batch, true)
 }
@@ -475,11 +863,11 @@ fn validate_size(request: Resources, automatic: bool, cap: Capacity) -> Result<(
         return Err(format!("核数应在 1 至 {max} 之间"));
     }
     if automatic && request.memory_bytes < capacity::MIN_JOB_MIB << 20 {
-        return Err("自动分配内存每项至少需要 512 MiB".into());
+        return Err("自动分配内存每项至少需要 512 MB".into());
     }
     if request.memory_bytes == 0 || reservation_mib(request.memory_bytes) > cap.memory_mib {
         return Err(format!(
-            "单项内存加进程开销不能超过总预算 {} MiB",
+            "单项内存加进程开销不能超过总预算 {} MB",
             cap.memory_mib
         ));
     }
@@ -496,15 +884,74 @@ fn resource_override(
     Ok(auto.or(manual))
 }
 
+fn check_original(root: &Path, row: &Record) -> Result<String> {
+    let dir = checked_dir(root, &row.job.id)?;
+    let input = runtime_input(&dir, row)?;
+    let seal = row.seal.as_ref().ok_or("缺少已核验的作业记录")?;
+    if !row.sealed() || Some(solver::resources(&input)?) != row.job.resources {
+        return Err("原始作业或资源记录已改变".into());
+    }
+    check_execution_copy(&dir, &input, row.job.checkpoint_mode())?;
+    if digest_file(&mut verified_file(&dir.join("output.log"), u64::MAX)?)? != seal.log_digest {
+        return Err("原作业日志已改变，请从核实过的结构新建草稿".into());
+    }
+    let expected = row
+        .checkpoint_digest
+        .as_deref()
+        .ok_or("缺少原始检查点摘要")?;
+    if checkpoint_digest(root, &row.job.id)? != expected {
+        return Err("原始检查点已改变，请从末态新建草稿".into());
+    }
+    Ok(input)
+}
+
+fn restart_source<'a>(rows: &'a [Record], id: &str) -> Result<&'a Record> {
+    if rows
+        .iter()
+        .any(|r| r.job.restart_from.as_deref() == Some(id))
+    {
+        return Err("该作业已提交过续算，请在任务中心核对，勿重复提交".into());
+    }
+    rows.iter()
+        .find(|r| r.job.id == id && r.restartable())
+        .ok_or("仅能从已停止且有核验记录的常规 Opt 手动续算，请从末态新建草稿".into())
+}
+
+pub(crate) fn restart_preview(root: &Path, id: &str) -> Result<RestartPreview> {
+    // Hash the original outside the queue lock, keeping unrelated cancellations responsive.
+    let row = restart_source(&Queue::open(root)?.rows, id)?.clone();
+    let (method, input) = solver::restart_deck(&check_original(root, &row)?)?;
+    Ok(RestartPreview {
+        source_id: id.to_owned(),
+        method,
+        input,
+    })
+}
+
 fn publish(root: &Path, exe: &Path, batch: Vec<Draft>, wake: bool) -> Result<Vec<Job>> {
     if batch.is_empty()
         || batch.len() > 256
         || batch.iter().map(|d| d.input.len()).sum::<usize>() > MAX_BATCH
     {
-        return Err("每批须包含 1 至 256 项，输入合计不超过 128 MiB".into());
+        return Err("每批须包含 1 至 256 项，输入合计不超过 128 MB".into());
     }
     if !exe.is_absolute() {
         return Err("Gaussian 路径必须为绝对路径".into());
+    }
+    if let Some(restart) = batch.iter().find(|d| d.restart_from.is_some()) {
+        if batch.len() != 1
+            || restart.seed.is_some()
+            || restart.seed_step_id.is_some()
+            || restart.after.is_some()
+            || restart.manual_allocation.is_some()
+            || restart.allocation.is_some()
+        {
+            return Err("实验续算须单独确认并沿用原作业资源，不能指定其他依赖".into());
+        }
+        let preview = restart_preview(root, restart.restart_from.as_deref().unwrap())?;
+        if restart.input != preview.input {
+            return Err("续算输入已改变，请重新预览".into());
+        }
     }
     let cap = capacity::detect()?;
     let mut state = Queue::open(root)?;
@@ -514,13 +961,27 @@ fn publish(root: &Path, exe: &Path, batch: Vec<Draft>, wake: bool) -> Result<Vec
     state.recover()?;
     let history: HashMap<_, _> = state.rows.iter().map(|r| (r.job.id.as_str(), r)).collect();
     let mut ids = HashMap::new();
+    let mut bindings = HashMap::new();
     let mut dirs = Vec::new();
     for d in &batch {
         if [&d.key, &d.project, &d.step_id, &d.name]
-            .iter()
+            .into_iter()
+            .chain(&d.legacy_project_name)
             .any(|s| s.trim().is_empty() || s.len() > 4096)
         {
             return Err("作业名称、项目和标识不能为空或超过 4096 字节".into());
+        }
+        if d.project_id
+            .as_deref()
+            .is_some_and(|id| !valid_project_id(id))
+        {
+            return Err("项目标识格式无效，请重新打开项目".into());
+        }
+        if d.legacy_project_name.is_some()
+            && (d.seed_step_id.is_none()
+                || !d.seed.as_deref().is_some_and(|id| history.contains_key(id)))
+        {
+            return Err("使用旧版检查点须明确选择历史任务及来源步骤".into());
         }
         if history.contains_key(d.key.as_str()) || ids.contains_key(&d.key) {
             return Err("本批次含重复或歧义的作业标识".into());
@@ -539,32 +1000,72 @@ fn publish(root: &Path, exe: &Path, batch: Vec<Draft>, wake: bool) -> Result<Vec
         if history.contains_key(id.as_str()) {
             return Err("作业编号已存在".into());
         }
+        let binding = Binding {
+            id: id.clone(),
+            project_id: d.project_id.clone(),
+            step_id: d.step_id.clone(),
+            digest: format!("{:x}", Sha256::digest(d.input.as_bytes())),
+        };
+        bindings.insert(d.key.clone(), (d.project.clone(), binding));
         ids.insert(d.key.clone(), id);
         dirs.push(dir);
     }
 
     let mut records = Vec::new();
-    for (d, dir) in batch.into_iter().zip(&dirs) {
+    for (mut d, dir) in batch.into_iter().zip(&dirs) {
         let after = d
             .after
             .map(|key| ids.get(&key).cloned().ok_or("本批找不到依赖作业"))
             .transpose()?;
-        let seed = match d.seed {
-            None => None,
-            Some(key) if ids.contains_key(&key) => Some(ids[&key].clone()),
-            Some(id) => {
-                if !history
-                    .get(id.as_str())
-                    .is_some_and(|r| r.job.status == "succeeded" && r.checkpoint_digest.is_some())
-                {
-                    return Err("请使用本批任务或已成功且有检查点摘要的历史计算".into());
-                }
-                checkpoint(root, &id)?;
-                Some(id)
+        let (source, mode) = if let Some(id) = &d.restart_from {
+            // Repeat eligibility/uniqueness under queue.lock after the preview hash.
+            let original = restart_source(&state.rows, id)?;
+            let binding = original.binding();
+            if !binding.matches_project(&original.job.project, &d.project, &d.project_id, None)
+                || original.job.step_id != d.step_id
+                || original.exe != exe
+                || Some(solver::resources(&d.input)?) != original.job.resources
+            {
+                return Err("续算的项目、步骤、程序位置或资源与原作业不一致".into());
             }
+            d.max_parallel = original.job.max_parallel;
+            d.allocation = original.job.allocation;
+            d.manual_allocation = original.job.manual_allocation;
+            (Some(binding), CheckpointMode::Restart)
+        } else if let Some(key) = &d.seed {
+            let (project, binding) = if let Some((project, binding)) = bindings.get(key) {
+                (project, binding.clone())
+            } else {
+                let row = history
+                    .get(key.as_str())
+                    .filter(|r| r.ready_source() && r.exe == exe)
+                    .ok_or("请选择本批作业或本版已核验成功的历史检查点")?;
+                checkpoint(root, key)?;
+                solver::check_inheritance(&d.input, &row.seal.as_ref().unwrap().identity)?;
+                (&row.job.project, row.binding())
+            };
+            if !binding.matches_project(
+                project,
+                &d.project,
+                &d.project_id,
+                d.legacy_project_name.as_deref(),
+            ) || d
+                .seed_step_id
+                .as_ref()
+                .is_some_and(|s| s != &binding.step_id)
+            {
+                return Err("所选检查点与预期项目或来源步骤不一致，请核对分支".into());
+            }
+            (Some(binding), CheckpointMode::Inherit)
+        } else {
+            if d.seed_step_id.is_some() {
+                return Err("来源步骤缺少对应检查点".into());
+            }
+            (None, CheckpointMode::None)
         };
+        let seed = d.seed.map(|_| source.as_ref().unwrap().id.clone());
         if d.input.len() as u64 > MAX_INPUT {
-            return Err("单份输入不能超过 64 MiB".into());
+            return Err("单份输入不能超过 64 MB".into());
         }
         if d.max_parallel == Some(0) {
             return Err("并行上限必须为正数".into());
@@ -575,7 +1076,7 @@ fn publish(root: &Path, exe: &Path, batch: Vec<Draft>, wake: bool) -> Result<Vec
         let input = runtime.as_deref().unwrap_or(&d.input);
         let request = solver::resources(input)?;
         validate_size(request, d.allocation.is_some(), cap)
-            .and_then(|_| solver::validate_request(exe, dir.path(), input, seed.is_some()))
+            .and_then(|_| solver::validate_request(exe, dir.path(), input, mode))
             .map_err(|e| format!("{}。{e}", d.name))?;
         let mut file = File::create_new(dir.path().join("source.gjf")).map_err(error)?;
         file.write_all(d.input.as_bytes())
@@ -583,21 +1084,26 @@ fn publish(root: &Path, exe: &Path, batch: Vec<Draft>, wake: bool) -> Result<Vec
             .map_err(error)?;
         records.push(Record {
             exe: exe.into(),
-            digest: format!("{:x}", Sha256::digest(d.input.as_bytes())),
+            digest: bindings[&d.key].1.digest.clone(),
             checkpoint_digest: None,
+            seal: None,
+            source,
+            restart_consumed: false,
             launch: None,
             job: Job {
                 id: ids[&d.key].clone(),
                 project: d.project,
+                project_id: d.project_id,
+                legacy_project_name: d.legacy_project_name,
                 step_id: d.step_id,
                 name: d.name,
                 status: "queued".into(),
-                message: if after.is_some()
-                    || seed
-                        .as_ref()
-                        .is_some_and(|id| !history.contains_key(id.as_str()))
-                {
-                    "等待依赖作业成功".into()
+                message: if seed.is_some() {
+                    "等待上游成功并核验检查点".into()
+                } else if after.is_some() {
+                    "等待上游正常结束，将使用本步输入".into()
+                } else if d.restart_from.is_some() {
+                    "等待使用原始检查点副本续算".into()
                 } else {
                     "等待运行".into()
                 },
@@ -607,6 +1113,10 @@ fn publish(root: &Path, exe: &Path, batch: Vec<Draft>, wake: bool) -> Result<Vec
                 pid: None,
                 after,
                 seed,
+                restart_from: d.restart_from,
+                checkpoint_ready: false,
+                checkpoint_issue: None,
+                restartable: false,
                 allocation: d.allocation,
                 manual_allocation: d.manual_allocation,
                 max_parallel: d.max_parallel,
@@ -649,7 +1159,9 @@ struct Task<'a> {
 impl Task<'_> {
     fn started(&self, pid: u32) -> Result<()> {
         let mut state = Queue::open(self.root)?;
-        state.find(&self.job.id)?.pid = Some(pid);
+        let job = state.find(&self.job.id)?;
+        job.pid = Some(pid);
+        job.message = "正在计算".into();
         state.save()
     }
 
@@ -664,7 +1176,7 @@ pub fn worker(root: &Path, exe: &Path) -> Result<()> {
             exe,
             &task.dir,
             input,
-            seed,
+            seed.map(|(path, digest)| (path, digest, task.job.checkpoint_mode())),
             |pid| task.started(pid),
             || task.cancelled(),
         )
@@ -681,10 +1193,10 @@ fn drain(
 
 fn runtime_input(dir: &Path, row: &Record) -> Result<String> {
     let source = dir.join("source.gjf");
-    if check_path(&source, false)? > MAX_INPUT {
-        return Err("输入文件过大".into());
-    }
-    let input = fs::read_to_string(source).map_err(error)?;
+    let mut input = String::new();
+    verified_file(&source, MAX_INPUT)?
+        .read_to_string(&mut input)
+        .map_err(error)?;
     if format!("{:x}", Sha256::digest(input.as_bytes())) != row.digest {
         return Err("输入文件已改变，请重新提交".into());
     }
@@ -694,14 +1206,81 @@ fn runtime_input(dir: &Path, row: &Record) -> Result<String> {
     }
 }
 
-// 计算正常结束与检查点能否继续使用分别记录。大文件摘要不占用队列锁。
-type Outcome = Result<Result<String>>;
+fn check_execution_copy(dir: &Path, input: &str, mode: CheckpointMode) -> Result<()> {
+    let expected = solver::execution_copy(dir, input, mode)?;
+    let mut actual = String::new();
+    verified_file(&dir.join("input.gjf"), 2 * MAX_INPUT + 4096)?
+        .read_to_string(&mut actual)
+        .map_err(error)?;
+    if expected != actual {
+        return Err("实际运行输入与原始作业不一致".into());
+    }
+    Ok(())
+}
+
+fn seal_result(
+    task: &Task,
+    row: &Record,
+    input: &str,
+    parent: Option<&Record>,
+    stopped: bool,
+) -> Result<(String, Seal)> {
+    let mode = row.job.checkpoint_mode();
+    let mut chk = verified_file(&checkpoint(task.root, &row.job.id)?, u64::MAX)?;
+    check_execution_copy(&task.dir, input, mode)?;
+    let log = verified_file(&task.dir.join("output.log"), u64::MAX)?;
+    let (identity, log_digest) = solver::review_log(
+        &task.dir,
+        &row.exe,
+        input,
+        log,
+        mode,
+        parent.and_then(|r| r.seal.as_ref()).map(|s| &s.identity),
+        stopped,
+    )?;
+    let seal = Seal {
+        job: row.binding(),
+        log_digest,
+        identity,
+    };
+    Ok((digest_file(&mut chk)?, seal))
+}
+
+// The process outcome controls ordering. Only a verified receipt can release
+// inheritance or enable a manually confirmed restart of a stopped optimization.
+enum Completion {
+    Blocked(String),
+    Ran {
+        result: Result<()>,
+        receipt: Result<(String, Seal)>,
+    },
+}
+type Outcome = Result<Completion>;
+
+fn checked_parent(root: &Path, row: &Record, input: &str, source: &Record) -> Result<PathBuf> {
+    let original = check_original(root, source)?;
+    match row.job.checkpoint_mode() {
+        CheckpointMode::Restart => {
+            if solver::restart_deck(&original)?.1 != input {
+                return Err("续算输入与原始任务不符".into());
+            }
+        }
+        CheckpointMode::Inherit => {
+            solver::check_inheritance(
+                input,
+                &source.seal.as_ref().ok_or("上游缺少核验记录")?.identity,
+            )?;
+        }
+        CheckpointMode::None => return Err("独立计算不应指定检查点".into()),
+    }
+    checkpoint(root, &source.job.id)
+}
 
 fn execute(
     root: &Path,
     exe: &Path,
     row: &Record,
-    expected: Option<&str>,
+    parent: Option<&Record>,
     run: &impl Fn(&Task, &str, Option<(&Path, &str)>) -> Result<()>,
 ) -> Outcome {
     if row.exe != exe {
@@ -712,12 +1291,6 @@ fn execute(
     if Some(solver::resources(&input)?) != row.job.resources {
         return Err("运行副本的资源请求与排队记录不符，请重新提交".into());
     }
-    let seed = row
-        .job
-        .seed
-        .as_ref()
-        .map(|id| checkpoint(root, id))
-        .transpose()?;
     let task = Task {
         root,
         job: &row.job,
@@ -726,15 +1299,35 @@ fn execute(
     if task.cancelled() {
         return Err("已取消".into());
     }
-    let seed = match seed.as_deref() {
-        Some(path) => Some((
-            path,
-            expected.ok_or("来源检查点缺少原始摘要，不能用于续算")?,
-        )),
-        None => None,
+    let path = match parent
+        .map(|p| checked_parent(root, row, &input, p))
+        .transpose()
+    {
+        Ok(path) => path,
+        Err(e) => {
+            return Ok(Completion::Blocked(format!(
+                "来源复核失败，未启动计算。{e}"
+            )))
+        }
     };
-    run(&task, &input, seed)?;
-    Ok(checkpoint_digest(root, &row.job.id))
+    let seed = path
+        .as_deref()
+        .zip(parent.and_then(|p| p.checkpoint_digest.as_deref()));
+    if seed.is_some() != (row.job.checkpoint_mode() != CheckpointMode::None) {
+        return Ok(Completion::Blocked(
+            "检查点与原作业不对应，未启动计算".into(),
+        ));
+    }
+    if task.cancelled() {
+        return Err("已取消".into());
+    }
+    let result = run(&task, &input, seed);
+    let receipt = if result.is_err() && Queue::open(root)?.find(&row.job.id)?.pid.is_none() {
+        Err("未确认 Gaussian 已启动，不能使用残留文件续算".into())
+    } else {
+        seal_result(&task, row, &input, parent, result.is_err())
+    };
+    Ok(Completion::Ran { result, receipt })
 }
 
 fn finish(state: &mut Queue, id: &str, result: Outcome) -> Result<()> {
@@ -744,29 +1337,48 @@ fn finish(state: &mut Queue, id: &str, result: Outcome) -> Result<()> {
         .find(|r| r.job.id == id && r.job.status == "running")
         .ok_or("找不到正在执行的作业")?;
     let job = &mut completed.job;
+    let cancelled = state
+        .root
+        .join(id)
+        .join("cancel.flag")
+        .try_exists()
+        .map_err(error)?;
     match result {
-        // Gaussian 已退出而检查点摘要仍在生成时，取消请求仍可能被受理。
-        Ok(_)
-            if state
-                .root
-                .join(id)
-                .join("cancel.flag")
-                .try_exists()
-                .map_err(error)? =>
-        {
-            job.finish(
-                "cancelled",
-                "计算已结束，收尾时已取消。保留原始输出，依赖步骤不再运行",
-            );
+        Ok(Completion::Ran { result, receipt }) => {
+            match receipt {
+                Ok((digest, seal)) if !cancelled || result.is_err() => {
+                    completed.checkpoint_digest = Some(digest);
+                    completed.seal = Some(seal);
+                }
+                Ok(_) => job.checkpoint_issue = Some("计算完成后已取消，不能续算".into()),
+                Err(e) => job.checkpoint_issue = Some(e),
+            }
+            match result {
+                Ok(()) if cancelled => job.finish(
+                    "cancelled",
+                    "计算已结束，收尾时已取消。保留原始输出，依赖步骤不再运行",
+                ),
+                Ok(()) => {
+                    let message = job
+                        .checkpoint_issue
+                        .as_ref()
+                        .map(|e| format!("Gaussian 正常结束，检查点不可继承。{e}"));
+                    job.finish(
+                        "succeeded",
+                        message.as_deref().unwrap_or("Gaussian 正常结束"),
+                    );
+                }
+                Err(e) if cancelled || e == "已取消" => {
+                    job.finish("cancelled", "已取消，保留原始输出")
+                }
+                Err(e) => job.finish("failed", &e),
+            }
         }
-        Ok(Ok(digest)) => {
-            completed.checkpoint_digest = Some(digest);
-            job.finish("succeeded", "Gaussian 正常结束");
+        _ if cancelled => job.finish("cancelled", "已取消，未启动计算"),
+        Ok(Completion::Blocked(reason)) => {
+            job.started = None;
+            job.finish("blocked", &reason);
         }
-        Ok(Err(e)) => job.finish(
-            "succeeded",
-            &format!("Gaussian 正常结束，检查点无法用于续算。{e}"),
-        ),
         Err(e) if e == "已取消" => job.finish("cancelled", &e),
         Err(e) => job.finish("failed", &e),
     }
@@ -890,7 +1502,8 @@ fn schedule(
                 finish(&mut state, &id, outcome)?;
                 dirty = true;
             }
-            let ready = state.ready();
+            let (ready, blocked) = state.ready();
+            dirty |= blocked;
             let mut starts = Vec::new();
             let mut running = state.rows.iter().any(|r| r.job.status == "running");
             let capacity = if ready.is_empty() {
@@ -941,16 +1554,17 @@ fn schedule(
                         continue;
                     }
                     job.status = "running".into();
-                    job.message = "正在计算".into();
+                    job.message = if job.checkpoint_mode() == CheckpointMode::None {
+                        "正在计算".into()
+                    } else {
+                        "正在核对原始文件并准备检查点副本".into()
+                    };
                     job.started = Some(now());
-                    let expected = state.rows[i].job.seed.as_ref().and_then(|id| {
-                        state
-                            .rows
-                            .iter()
-                            .find(|r| r.job.id == *id && r.job.status == "succeeded")
-                            .and_then(|r| r.checkpoint_digest.clone())
-                    });
-                    starts.push((state.rows[i].clone(), expected));
+                    let parent = state.rows[i]
+                        .source
+                        .as_ref()
+                        .and_then(|b| state.rows.iter().find(|r| r.job.id == b.id).cloned());
+                    starts.push((state.rows[i].clone(), parent));
                     dirty = true;
                 }
                 running = budget.running > 0;
@@ -968,12 +1582,12 @@ fn schedule(
             if dirty {
                 delay = 1;
             }
-            for (row, expected) in starts {
+            for (row, parent) in starts {
                 let send = tx.clone();
                 let id = row.job.id.clone();
                 let spawned = thread::Builder::new().spawn_scoped(scope, move || {
                     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        execute(root, exe, &row, expected.as_deref(), run)
+                        execute(root, exe, &row, parent.as_ref(), run)
                     }))
                     .unwrap_or_else(|_| Err("作业线程意外退出，请核对原始输出".into()));
                     let _ = send.send((row.job.id, result));
@@ -1005,11 +1619,15 @@ mod tests {
         Draft {
             key: key.into(),
             project: "项目".into(),
+            project_id: None,
+            legacy_project_name: None,
             step_id: key.into(),
             name: key.into(),
             input: WATER.into(),
             after: after.map(String::from),
             seed: None,
+            seed_step_id: None,
+            restart_from: None,
             allocation: None,
             manual_allocation: None,
             max_parallel: None,
@@ -1109,6 +1727,276 @@ mod tests {
         assert!(cancel(root, &ids[3].id).is_err());
     }
 
+    fn delete(
+        root: &Path,
+        id: &str,
+        delete_files: bool,
+        recycle: impl FnMut(&Path, &str) -> Result<()>,
+    ) -> Result<()> {
+        delete_many(root, &[id.to_owned()], delete_files, recycle)
+    }
+
+    #[test]
+    fn delete_many_records_checks_the_whole_selection_and_preserves_other_tasks() {
+        let (tmp, exe) = setup();
+        let root = tmp.path();
+        let mut child = with_seed("child", "parent");
+        child.after = Some("parent".into());
+        let jobs = enqueue(
+            root,
+            &exe,
+            vec![
+                child,
+                draft("other", None),
+                draft("parent", None),
+                draft("leaf", Some("child")),
+            ],
+        )
+        .unwrap();
+        let [child, other, parent, leaf] = [0, 1, 2, 3].map(|i| jobs[i].id.clone());
+        cancel(root, &parent).unwrap();
+        let before = fs::read(root.join("queue.json")).unwrap();
+        let remove =
+            |ids: &[String]| delete_many(root, ids, false, |_, _| panic!("unexpected recycle"));
+        for invalid in [
+            vec![],
+            vec![leaf.clone(), leaf.clone()],
+            vec![leaf.clone(), "../other".into()],
+            vec![leaf.clone(), "job-MISSING00000".into()],
+            vec![leaf.clone(), other.clone()],
+        ] {
+            assert!(remove(&invalid).is_err());
+        }
+        let err = remove(&[parent.clone(), child.clone()]).unwrap_err();
+        assert!(err.contains(&leaf) && err.contains("已删除 0 条记录，未删除 2 条"));
+        assert_eq!(fs::read(root.join("queue.json")).unwrap(), before);
+        let batch = [parent, leaf, child];
+        remove(&batch).unwrap();
+        let rows = list(root).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, other);
+        assert_eq!(rows[0].status, "queued");
+        for id in &batch {
+            assert!(root.join(id).join("source.gjf").is_file());
+        }
+    }
+
+    #[test]
+    fn delete_many_rejects_the_batch_before_recycling_a_single_directory() {
+        let (tmp, exe) = setup();
+        let root = tmp.path();
+        let jobs = enqueue(root, &exe, vec![draft("a", None), draft("b", None)]).unwrap();
+        let ids = [jobs[0].id.clone(), jobs[1].id.clone()];
+        for id in &ids {
+            cancel(root, id).unwrap();
+        }
+        let before = fs::read(root.join("queue.json")).unwrap();
+        let refuse = || {
+            let err =
+                delete_many(root, &ids, true, |_, _| panic!("unexpected recycle")).unwrap_err();
+            assert!(err.contains("已删除 0 条记录，未删除 2 条"), "{err}");
+            assert_eq!(fs::read(root.join("queue.json")).unwrap(), before);
+        };
+        let source = root.join(&ids[1]).join("source.gjf");
+        fs::write(&source, "changed").unwrap();
+        refuse();
+        fs::write(&source, WATER).unwrap();
+        let extra = root.join(&ids[1]).join("project.orbp");
+        fs::write(&extra, "keep").unwrap();
+        refuse();
+        assert_eq!(fs::read_to_string(extra).unwrap(), "keep");
+        assert!(root.join(&ids[0]).is_dir());
+    }
+
+    #[test]
+    fn delete_many_recycles_children_first_and_stops_on_shell_refusal() {
+        let (tmp, exe) = setup();
+        let root = tmp.path();
+        let jobs = enqueue(
+            root,
+            &exe,
+            vec![
+                draft("parent", None),
+                draft("leaf", Some("child")),
+                with_seed("child", "parent"),
+            ],
+        )
+        .unwrap();
+        let ids = [0, 1, 2].map(|i| jobs[i].id.clone());
+        cancel(root, &ids[0]).unwrap();
+        let mut visited = Vec::new();
+        let err = delete_many(root, &ids, true, |base, id| {
+            visited.push(id.to_owned());
+            if id == ids[2] {
+                return Err("fixture refusal".into());
+            }
+            fs::rename(base.join(id), base.join("mock-recycled")).map_err(error)
+        })
+        .unwrap_err();
+        assert!(err.contains("已删除 1 条记录，未删除 2 条"));
+        assert!(err.contains("fixture refusal") && err.contains(&ids[2]));
+        assert_eq!(visited, [ids[1].clone(), ids[2].clone()]);
+        let rows = list(root).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].id, ids[0]);
+        assert_eq!(rows[1].id, ids[2]);
+        for row in rows {
+            assert!(root.join(row.id).join("source.gjf").is_file());
+        }
+        assert!(root.join("mock-recycled/source.gjf").is_file());
+    }
+
+    #[test]
+    fn delete_many_rechecks_a_later_source_after_the_shell_returns() {
+        let (tmp, exe) = setup();
+        let root = tmp.path();
+        let jobs = enqueue(root, &exe, vec![draft("a", None), draft("b", None)]).unwrap();
+        let ids = [jobs[0].id.clone(), jobs[1].id.clone()];
+        for id in &ids {
+            cancel(root, id).unwrap();
+        }
+        let other = root.join(&ids[1]).join("source.gjf");
+        let err = delete_many(root, &ids, true, |base, id| {
+            assert_eq!(id, ids[0]);
+            fs::rename(base.join(id), base.join("mock-recycled")).map_err(error)?;
+            fs::write(&other, "new input").map_err(error)
+        })
+        .unwrap_err();
+        assert!(err.contains("已删除 1 条记录，未删除 1 条"), "{err}");
+        assert_eq!(fs::read_to_string(other).unwrap(), "new input");
+        assert_eq!(list(root).unwrap()[0].id, ids[1]);
+    }
+
+    #[test]
+    fn delete_record_rechecks_exact_id_status_and_dependencies_under_lock() {
+        let (tmp, exe) = setup();
+        let root = tmp.path();
+        let mut same = draft("other", None);
+        same.name = "parent".into();
+        let jobs = enqueue(
+            root,
+            &exe,
+            vec![
+                draft("parent", None),
+                draft("wait", Some("parent")),
+                with_seed("inherit", "parent"),
+                same,
+            ],
+        )
+        .unwrap();
+        let remove = |id: &str| {
+            delete(root, id, false, |_, _| {
+                panic!("record-only delete touched files")
+            })
+        };
+        let parent = &jobs[0].id;
+        let other = &jobs[3].id;
+        assert!(remove(parent).is_err());
+        assert!(remove("parent").is_err());
+        drain(root, &exe, |task, input, _| {
+            assert!(remove(&task.job.id).is_err());
+            if &task.job.id == parent {
+                water_files(task, input, NORMAL)
+            } else {
+                Ok(())
+            }
+        })
+        .unwrap();
+        let denied = remove(parent).unwrap_err();
+        assert!(denied.contains("wait") && denied.contains(&jobs[1].id));
+        remove(&jobs[1].id).unwrap();
+        let denied = remove(parent).unwrap_err();
+        assert!(denied.contains("inherit") && denied.contains(&jobs[2].id));
+        remove(&jobs[2].id).unwrap();
+        let dir = root.join(parent);
+        let contents = ["source.gjf", "input.gjf", "output.log", "state.chk"]
+            .map(|name| (name, fs::read(dir.join(name)).unwrap()));
+        remove(parent).unwrap();
+        assert!(remove(parent).is_err());
+        let remaining = list(root).unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(&remaining[0].id, other);
+        assert!(job_dir(root, parent).is_err());
+        assert!(enqueue(root, &exe, vec![with_seed("reuse", parent)]).is_err());
+        for (name, bytes) in contents {
+            assert_eq!(fs::read(dir.join(name)).unwrap(), bytes);
+        }
+    }
+
+    #[test]
+    fn delete_files_keeps_history_on_refusal_and_commits_only_after_recycling() {
+        let (tmp, exe) = setup();
+        let root = tmp.path();
+        let id = enqueue(root, &exe, vec![draft("a", None)])
+            .unwrap()
+            .remove(0)
+            .id;
+        let queue = root.join("queue.json");
+        let dir = root.join(&id);
+        let recycled = root.join("mock-recycled");
+        let never = |_: &Path, _: &str| -> Result<()> { panic!("unexpected recycle") };
+        assert!(delete(root, &id, true, never).is_err());
+        cancel(root, &id).unwrap();
+        let before = fs::read(&queue).unwrap();
+        assert!(delete(root, "../other", true, never).is_err());
+        fs::write(dir.join("source.gjf"), "unrelated").unwrap();
+        assert!(delete(root, &id, true, never).is_err());
+        fs::write(dir.join("source.gjf"), WATER).unwrap();
+        assert!(
+            delete(root, &id, true, |_, _| Err("fixture refusal".into()))
+                .unwrap_err()
+                .contains("fixture refusal")
+        );
+        assert_eq!(fs::read(&queue).unwrap(), before);
+        assert!(dir.is_dir());
+        delete(root, &id, true, |base, selected| {
+            assert_eq!(base, root);
+            assert_eq!(selected, id);
+            assert_eq!(fs::read(&queue).unwrap(), before);
+            fs::rename(base.join(selected), &recycled).map_err(error)
+        })
+        .unwrap();
+        assert!(list(root).unwrap().is_empty());
+        assert!(recycled.join("source.gjf").exists());
+        assert!(delete(root, &id, true, never).is_err());
+    }
+
+    #[test]
+    fn delete_missing_directory_can_finish_an_interrupted_removal() {
+        let (tmp, exe) = setup();
+        let root = tmp.path();
+        let jobs = enqueue(
+            root,
+            &exe,
+            vec![draft("failed", None), draft("downstream", Some("failed"))],
+        )
+        .unwrap();
+        drain(root, &exe, |_, _, _| Err("mock failure".into())).unwrap();
+        let never = |_: &Path, _: &str| -> Result<()> { panic!("unexpected recycle") };
+        assert!(delete(root, &jobs[0].id, true, never).is_err());
+        delete(root, &jobs[1].id, false, never).unwrap();
+        let id = &jobs[0].id;
+        // Deny replacement only after the simulated recycle, as a competing
+        // reader can do on Windows. The persisted record must remain intact.
+        let mut reader = None;
+        let result = delete(root, id, true, |base, selected| {
+            fs::rename(base.join(selected), base.join("mock-recycled")).map_err(error)?;
+            reader = Some(
+                File::options()
+                    .read(true)
+                    .share_mode(FILE_SHARE_READ)
+                    .open(base.join("queue.json"))
+                    .map_err(error)?,
+            );
+            Ok(())
+        });
+        drop(reader);
+        assert!(result.unwrap_err().contains("回收站"));
+        assert_eq!(list(root).unwrap()[0].id, *id);
+        delete(root, id, true, never).unwrap();
+        assert!(list(root).unwrap().is_empty());
+    }
+
     #[test]
     fn one_owner_can_cancel_append_and_drain_without_restarting() {
         let (tmp, exe) = setup();
@@ -1142,7 +2030,7 @@ mod tests {
     fn abandoned_running_job_is_never_launched_again() {
         let (tmp, exe) = setup();
         let root = tmp.path();
-        enqueue(
+        let submitted = enqueue(
             root,
             &exe,
             vec![draft("a", None), draft("b", Some("a")), draft("c", None)],
@@ -1154,6 +2042,10 @@ mod tests {
             state.rows[0].job.pid = Some(123);
             state.save().unwrap();
         }
+        let remove = |id: &str| delete(root, id, false, |_, _| panic!("unexpected recycle"));
+        let before = fs::read(root.join("queue.json")).unwrap();
+        assert!(remove(&submitted[0].id).is_err());
+        assert_eq!(fs::read(root.join("queue.json")).unwrap(), before);
         drain(root, &exe, |task, _, _| {
             assert_eq!(task.job.name, "c");
             Ok(())
@@ -1164,6 +2056,9 @@ mod tests {
         assert!(rows[0].pid.is_none());
         assert_eq!(rows[1].status, "blocked");
         assert_eq!(rows[2].status, "succeeded");
+        remove(&rows[1].id).unwrap();
+        remove(&rows[0].id).unwrap();
+        assert_eq!(list(root).unwrap()[0].id, rows[2].id);
     }
 
     #[test]
@@ -1207,6 +2102,408 @@ mod tests {
         d
     }
 
+    // No process or Gaussian installation is involved. Reproduce the archived runtime
+    // deck, log and opaque checkpoint left by one isolated water calculation.
+    fn water_files(task: &Task, input: &str, end: &str) -> Result<()> {
+        let dir = &task.dir;
+        let mode = task.job.checkpoint_mode();
+        let deck = solver::execution_copy(dir, input, mode)?;
+        fs::write(dir.join("input.gjf"), deck).map_err(error)?;
+        let route = input.lines().find(|s| s.starts_with('#')).unwrap();
+        let log = format!(
+            " %chk={}\n {route}\n -----------\n Charge = 0 Multiplicity = 1\n NAtoms= 3\n\
+             Standard orientation:\n --------\n Center Atomic Atomic Coordinates (Angstroms)\n\
+             Number Number Type X Y Z\n --------\n 1 8 0 0.0 0.0 0.0\n 2 1 0 0.0 0.0 1.0\n\
+             3 1 0 0.0 1.0 0.0\n --------\n SCF Done: E(RHF) = -74.0 A.U.\n {end}\n",
+            dir.join("state.chk").display()
+        );
+        fs::write(dir.join("output.log"), log).map_err(error)?;
+        fs::write(dir.join("state.chk"), b"upstream").map_err(error)
+    }
+    const NORMAL: &str = "Normal termination of Gaussian 16";
+    const PROJECT_ID: &str = "74a25b43-ce62-4907-b383-b2da224ea68b";
+    const COPY_ID: &str = "badbab44-7182-4127-a641-db344fbee632";
+
+    #[test]
+    fn checkpoint_identity_survives_rename_and_excludes_same_title_copies() {
+        let (tmp, exe) = setup();
+        let root = tmp.path();
+        let mut parent = draft("parent", None);
+        parent.project_id = Some("bad-project-id".into());
+        assert!(enqueue(root, &exe, vec![parent.clone()]).is_err());
+        parent.project_id = Some(PROJECT_ID.into());
+        let mut child = with_seed("child", "parent");
+        child.seed_step_id = Some("parent".into());
+        child.project_id = Some(COPY_ID.into());
+        assert!(enqueue(root, &exe, vec![parent.clone(), child.clone()]).is_err());
+        let id = enqueue(root, &exe, vec![parent]).unwrap().remove(0).id;
+        drain(root, &exe, |task, input, _| {
+            water_files(task, input, NORMAL)
+        })
+        .unwrap();
+        let published = list(root).unwrap().remove(0);
+        assert_eq!(published.project_id.as_deref(), Some(PROJECT_ID));
+        assert!(published.checkpoint_ready);
+        child.seed = Some(id);
+        assert!(enqueue(root, &exe, vec![child.clone()]).is_err());
+        child.project_id = None;
+        assert!(enqueue(root, &exe, vec![child.clone()]).is_err());
+        child.project_id = Some(PROJECT_ID.into());
+        child.project = "已更名".into();
+        enqueue(root, &exe, vec![child.clone()]).unwrap();
+        drain(root, &exe, |task, input, seed| {
+            assert!(seed.is_some());
+            water_files(
+                task,
+                input,
+                &format!("The wavefunction is stable.\n {NORMAL}"),
+            )
+        })
+        .unwrap();
+        assert_eq!(list(root).unwrap()[1].status, "succeeded");
+        enqueue(root, &exe, vec![child]).unwrap();
+        {
+            let mut queue = Queue::open(root).unwrap();
+            queue.rows[0].job.project_id = Some(COPY_ID.into());
+            queue.save().unwrap();
+        }
+        drain(root, &exe, |_, _, _| panic!("changed project was used")).unwrap();
+        let jobs = list(root).unwrap();
+        assert!(!jobs[0].checkpoint_ready);
+        assert_eq!(jobs[2].status, "blocked");
+    }
+
+    #[test]
+    fn v5_work_stays_bound_until_a_new_submission_and_legacy_selection_is_explicit() {
+        let (tmp, exe) = setup();
+        let root = tmp.path();
+        let path = root.join("queue.json");
+        let id = enqueue(root, &exe, vec![draft("old", None)])
+            .unwrap()
+            .remove(0)
+            .id;
+        let read =
+            || serde_json::from_slice::<serde_json::Value>(&fs::read(&path).unwrap()).unwrap();
+        let mut snapshot = read();
+        snapshot["schema"] = 5.into();
+        fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+        let owner = Queue::open(root).unwrap().claim().unwrap().unwrap();
+        let mut child = with_seed("child", &id);
+        child.project_id = Some(PROJECT_ID.into());
+        let mut new_job = draft("new", None);
+        new_job.project_id = child.project_id.clone();
+        assert!(enqueue(root, &exe, vec![new_job]).is_err());
+        assert_eq!(list(root).unwrap()[0].status, "queued");
+        assert_eq!(read(), snapshot);
+        drop(owner);
+        drain(root, &exe, |task, input, _| {
+            water_files(task, input, NORMAL)
+        })
+        .unwrap();
+        let completed = read();
+        assert_eq!(completed["schema"], 5);
+        assert_eq!(completed["root"], snapshot["root"]);
+        assert!(list(root).unwrap()[0].checkpoint_ready);
+        assert!(enqueue(root, &exe, vec![child.clone()]).is_err());
+        child.legacy_project_name = Some("项目".into());
+        assert!(enqueue(root, &exe, vec![child.clone()]).is_err());
+        child.seed_step_id = Some("sibling".into());
+        assert!(enqueue(root, &exe, vec![child.clone()]).is_err());
+        child.seed_step_id = Some("old".into());
+        child.legacy_project_name = Some("同名副本".into());
+        assert!(enqueue(root, &exe, vec![child.clone()]).is_err());
+        assert_eq!(read(), completed);
+        child.legacy_project_name = Some("项目".into());
+        child.project = "迁移后改名".into();
+        enqueue(root, &exe, vec![child]).unwrap();
+        assert_eq!(read()["schema"], SCHEMA);
+        drain(root, &exe, |task, input, seed| {
+            assert!(seed.is_some());
+            water_files(
+                task,
+                input,
+                &format!("The wavefunction is stable.\n {NORMAL}"),
+            )
+        })
+        .unwrap();
+        let jobs = list(root).unwrap();
+        assert_eq!(jobs[1].status, "succeeded");
+        assert_eq!(jobs[1].project_id.as_deref(), Some(PROJECT_ID));
+        assert_eq!(jobs[1].legacy_project_name.as_deref(), Some("项目"));
+        assert_eq!(jobs[0].project_id, None);
+    }
+
+    #[test]
+    fn large_log_is_reviewed_and_sealed_through_the_last_byte() {
+        use std::io::{Seek, SeekFrom};
+        let (tmp, exe) = setup();
+        let root = tmp.path();
+        enqueue(root, &exe, vec![draft("water", None)]).unwrap();
+        let tail = format!(" NAtoms= 3\r\n {NORMAL}\r\n");
+        drain(root, &exe, |task, input, _| {
+            water_files(task, input, "")?;
+            let mut log = File::options()
+                .append(true)
+                .open(task.dir.join("output.log"))
+                .unwrap();
+            let block = ("x".repeat(1022) + "\r\n").repeat(64);
+            for _ in 0..1024 {
+                log.write_all(block.as_bytes()).unwrap();
+            }
+            log.write_all(tail.as_bytes()).unwrap();
+            assert!(log.metadata().unwrap().len() > MAX_INPUT);
+            Ok(())
+        })
+        .unwrap();
+        let row = Queue::open(root).unwrap().rows.remove(0);
+        assert!(row.sealed(), "{:?}", row.job.checkpoint_issue);
+        let input = check_original(root, &row).unwrap();
+        let task = Task {
+            root,
+            job: &row.job,
+            dir: root.join(&row.job.id),
+        };
+        // Keep length and the normal termination marker intact, but contradict the
+        // submitted geometry after the old file-size limit.
+        let mut log = File::options()
+            .write(true)
+            .open(task.dir.join("output.log"))
+            .unwrap();
+        log.seek(SeekFrom::End(-(tail.len() as i64))).unwrap();
+        log.write_all(tail.replace("NAtoms= 3", "NAtoms= 4").as_bytes())
+            .unwrap();
+        drop(log);
+        assert!(check_original(root, &row)
+            .unwrap_err()
+            .contains("日志已改变"));
+        let issue = seal_result(&task, &row, &input, None, false).err().unwrap();
+        assert!(issue.contains("原子数"), "{issue}");
+    }
+
+    #[test]
+    fn windows_opt_freq_releases_stability_only_after_the_verified_second_step() {
+        let (tmp, exe) = setup();
+        let root = tmp.path();
+        let mut parent = draft("opt", None);
+        parent.input = WATER.replace(" SP", " Opt Freq");
+        let mut child = with_seed("stable", "opt");
+        child.after = Some("opt".into());
+        enqueue(root, &exe, vec![parent, child]).unwrap();
+        drain(root, &exe, |task, input, seed| {
+            if task.job.name == "opt" {
+                assert!(seed.is_none());
+                water_files(task, input, &format!("Optimization completed.\n {NORMAL}"))?;
+                let path = task.dir.join("output.log");
+                let first = fs::read_to_string(&path).unwrap();
+                let (_, geometry) = first.split_once(" Charge =").unwrap();
+                let (geometry, _) = geometry.split_once(" Optimization completed.").unwrap();
+                let log = format!(
+                    "{first} (Enter {})\n Link1:  Proceeding to internal job step number  2.\n \
+                     #P Geom=AllCheck Guess=TCheck SCRF=Check GenChk RHF/STO-3G Freq\n \
+                     -----------\n Charge ={geometry} Frequencies -- 200 500 3000\n {NORMAL}\n",
+                    exe.with_file_name("l1.exe").display()
+                );
+                fs::write(path, log.replace('\n', "\r\n")).map_err(error)
+            } else {
+                assert_eq!(fs::read(seed.unwrap().0).unwrap(), b"upstream");
+                water_files(
+                    task,
+                    input,
+                    &format!("The wavefunction is stable.\n {NORMAL}"),
+                )
+            }
+        })
+        .unwrap();
+        let jobs = list(root).unwrap();
+        for job in jobs {
+            assert_eq!(job.status, "succeeded", "{}", job.message);
+            assert!(job.checkpoint_ready, "{:?}", job.checkpoint_issue);
+        }
+    }
+
+    #[test]
+    fn order_only_uses_own_deck_even_when_unconverged_source_blocks_inheritance() {
+        let (tmp, exe) = setup();
+        let root = tmp.path();
+        let mut opt = draft("opt", None);
+        opt.input = WATER.replace(" SP", " Opt");
+        let order = draft("order", Some("opt"));
+        let seed = with_seed("seed", "opt");
+        let dependent = draft("next", Some("seed"));
+        enqueue(root, &exe, vec![opt, order, seed, dependent]).unwrap();
+        drain(root, &exe, |task, input, seed| {
+            assert!(seed.is_none());
+            match task.job.name.as_str() {
+                "opt" => water_files(task, input, &format!("Optimization stopped.\n {NORMAL}")),
+                "order" => {
+                    assert_eq!(input, WATER);
+                    Ok(())
+                }
+                _ => panic!("unverified checkpoint was used"),
+            }
+        })
+        .unwrap();
+        let jobs = list(root).unwrap();
+        assert_eq!(
+            jobs.iter().map(|j| j.status.as_str()).collect::<Vec<_>>(),
+            ["succeeded", "succeeded", "blocked", "blocked"]
+        );
+        assert!(jobs[2].message.contains("收敛"));
+        assert!(jobs[2].started.is_none());
+        assert!(verified_source(root, &jobs[2].id).is_ok());
+        fs::write(root.join(&jobs[2].id).join("source.gjf"), WATER).unwrap();
+        assert!(verified_source(root, &jobs[2].id).is_err());
+    }
+
+    #[test]
+    fn minimum_and_transition_state_require_different_complete_spectra() {
+        let (tmp, exe) = setup();
+        let root = tmp.path();
+        let mut drafts = vec![];
+        for (name, opt) in [
+            ("minimum", "Opt"),
+            ("saddle", "Opt=TS"),
+            ("bad-min", "Opt"),
+            ("bad-ts", "Opt=(TS,CalcFC)"),
+            ("short", "Opt"),
+            ("wrong", "Opt"),
+        ] {
+            let mut d = draft(name, None);
+            d.input = WATER.replace(" SP", &format!(" {opt} Freq"));
+            drafts.push(d);
+        }
+        enqueue(root, &exe, drafts).unwrap();
+        drain(root, &exe, |task, input, _| {
+            let freqs = match task.job.name.as_str() {
+                "saddle" | "bad-min" => "-220 880 3300",
+                "short" => "880 3300",
+                _ => "220 880 3300",
+            };
+            water_files(
+                task,
+                input,
+                &format!("Optimization completed.\n Frequencies -- {freqs}\n {NORMAL}"),
+            )?;
+            if task.job.name == "wrong" {
+                let path = task.dir.join("output.log");
+                let log = fs::read_to_string(&path).unwrap().replace("1 8 0", "1 6 0");
+                fs::write(path, log).unwrap();
+            }
+            Ok(())
+        })
+        .unwrap();
+        let jobs = list(root).unwrap();
+        assert!(jobs.iter().all(|j| j.status == "succeeded"));
+        assert_eq!(
+            jobs.iter().map(|j| j.checkpoint_ready).collect::<Vec<_>>(),
+            [true, true, false, false, false, false]
+        );
+    }
+
+    #[test]
+    fn wrong_sibling_or_modified_upstream_is_never_dispatched() {
+        let (tmp, exe) = setup();
+        let root = tmp.path();
+        let mut child = with_seed("child", "other");
+        child.seed_step_id = Some("parent".into());
+        assert!(enqueue(
+            root,
+            &exe,
+            vec![draft("parent", None), draft("other", None), child]
+        )
+        .is_err());
+        let jobs = enqueue(
+            root,
+            &exe,
+            vec![
+                draft("parent", None),
+                draft("other", None),
+                with_seed("child", "parent"),
+            ],
+        )
+        .unwrap();
+        let path = root.join("queue.json");
+        let mut snapshot: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        snapshot["rows"][2]["job"]["seed"] = jobs[1].id.clone().into();
+        fs::write(path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+        drain(root, &exe, |task, input, seed| {
+            assert!(seed.is_none());
+            water_files(task, input, NORMAL)
+        })
+        .unwrap();
+        assert_eq!(list(root).unwrap()[2].status, "blocked");
+        let parent = &jobs[0].id;
+        enqueue(root, &exe, vec![with_seed("later", parent)]).unwrap();
+        fs::write(root.join(parent).join("output.log"), NORMAL).unwrap();
+        drain(root, &exe, |_, _, _| panic!("changed provenance")).unwrap();
+        assert_eq!(list(root).unwrap()[3].status, "blocked");
+    }
+
+    #[test]
+    fn stopped_opt_restart_rechecks_source_and_runs_once_only_after_confirmation() {
+        let (tmp, exe) = setup();
+        let root = tmp.path();
+        let mut d = draft("opt", None);
+        d.project_id = Some(PROJECT_ID.into());
+        d.input = WATER.replace(" SP", " Opt NoSymm");
+        let original = enqueue(root, &exe, vec![d.clone()]).unwrap().remove(0);
+        drain(root, &exe, |task, input, _| {
+            task.started(1001)?;
+            water_files(
+                task,
+                input,
+                "Berny optimization.\n Step number 2 out of a maximum of 20",
+            )?;
+            cancel(root, &task.job.id)?;
+            Err("已取消".into())
+        })
+        .unwrap();
+        let id = &original.id;
+        assert!(list(root).unwrap()[0].restartable);
+        let preview = restart_preview(root, id).unwrap();
+        assert!(preview.input.contains("Opt=Restart"));
+        assert!(!preview.input.contains("water"));
+        assert_eq!(list(root).unwrap().len(), 1);
+        d.restart_from = Some(id.clone());
+        d.input = preview.input.clone();
+        d.project_id = Some(COPY_ID.into());
+        assert!(enqueue(root, &exe, vec![d.clone()]).is_err());
+        d.project_id = Some(PROJECT_ID.into());
+        d.project = "项目已更名".into();
+        let mut forged = d.clone();
+        forged.input = forged.input.replace("hf/", "b3lyp/");
+        assert!(enqueue(root, &exe, vec![forged]).is_err());
+        let chk = root.join(id).join("state.chk");
+        fs::write(&chk, b"replaced").unwrap();
+        assert!(restart_preview(root, id).is_err());
+        assert!(enqueue(root, &exe, vec![d.clone()]).is_err());
+        fs::write(&chk, b"upstream").unwrap();
+        enqueue(root, &exe, vec![d.clone()]).unwrap();
+        assert!(enqueue(root, &exe, vec![d]).is_err());
+        assert!(!list(root).unwrap()[0].restartable);
+        drain(root, &exe, |task, input, seed| {
+            assert_eq!(seed.unwrap().0, chk.as_path());
+            assert_eq!(input, preview.input);
+            water_files(task, input, &format!("Optimization completed.\n {NORMAL}"))
+        })
+        .unwrap();
+        drain(root, &exe, |_, _, _| panic!("ran twice")).unwrap();
+        let rows = list(root).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].status, "cancelled");
+        assert_eq!(rows[1].status, "succeeded");
+        assert_eq!(rows[1].restart_from.as_ref(), Some(id));
+        assert_eq!(fs::read(&chk).unwrap(), b"upstream");
+        let remove = |id: &str| delete(root, id, false, |_, _| panic!("unexpected recycle"));
+        assert!(remove(id).unwrap_err().contains(&rows[1].id));
+        remove(&rows[1].id).unwrap();
+        assert!(!list(root).unwrap()[0].restartable);
+        assert!(restart_preview(root, id).is_err());
+        remove(id).unwrap();
+        assert!(list(root).unwrap().is_empty());
+    }
+
     #[test]
     fn checkpoint_requires_a_success_and_carries_original_digest() {
         let (tmp, exe) = setup();
@@ -1220,19 +2517,20 @@ mod tests {
         let source = job_dir(root, &jobs[1].id).unwrap().join("state.chk");
         let failed = job_dir(root, &jobs[0].id).unwrap().join("state.chk");
         assert!(enqueue(root, &exe, vec![with_seed("retry", &jobs[0].id)]).is_err());
-        drain(root, &exe, |task, _, seed| match task.job.name.as_str() {
-            "a" => {
-                assert!(seed.is_none());
-                fs::write(&source, b"upstream").unwrap();
-                Ok(())
+        drain(root, &exe, |task, input, seed| {
+            match task.job.name.as_str() {
+                "a" => {
+                    assert!(seed.is_none());
+                    water_files(task, input, NORMAL)
+                }
+                "b" => {
+                    let expected = format!("{:x}", Sha256::digest(b"upstream"));
+                    assert_eq!(seed, Some((source.as_path(), expected.as_str())));
+                    fs::write(&failed, b"partial").unwrap();
+                    Err("failure".into())
+                }
+                _ => panic!("failed seed used automatically"),
             }
-            "b" => {
-                let expected = format!("{:x}", Sha256::digest(b"upstream"));
-                assert_eq!(seed, Some((source.as_path(), expected.as_str())));
-                fs::write(&failed, b"partial").unwrap();
-                Err("failure".into())
-            }
-            _ => panic!("failed seed used automatically"),
         })
         .unwrap();
         assert_eq!(list(root).unwrap()[2].status, "blocked");
@@ -1240,22 +2538,13 @@ mod tests {
         let retry = with_seed("retry", &jobs[1].id);
         enqueue(root, &exe, vec![retry.clone()]).unwrap();
         fs::write(&source, b"replaced").unwrap();
-        drain(root, &exe, |_, _, seed| {
-            let (path, expected) = seed.unwrap();
-            assert_eq!(path, source);
-            assert_eq!(expected, format!("{:x}", Sha256::digest(b"upstream")));
-            assert_ne!(
-                expected,
-                format!("{:x}", Sha256::digest(fs::read(path).unwrap()))
-            );
-            Err("检查点已被替换".into())
-        })
-        .unwrap();
-        assert_eq!(list(root).unwrap()[3].status, "failed");
+        drain(root, &exe, |_, _, _| panic!("replaced checkpoint used")).unwrap();
+        assert_eq!(list(root).unwrap()[3].status, "blocked");
+        assert!(list(root).unwrap()[3].message.contains("检查点已改变"));
         enqueue(root, &exe, vec![retry.clone()]).unwrap();
         fs::write(&source, b"").unwrap();
         drain(root, &exe, |_, _, _| panic!("empty checkpoint")).unwrap();
-        assert_eq!(list(root).unwrap()[4].status, "failed");
+        assert_eq!(list(root).unwrap()[4].status, "blocked");
         assert!(enqueue(root, &exe, vec![retry]).is_err());
     }
 
@@ -1352,7 +2641,7 @@ mod tests {
         let rows = list(root).unwrap();
         assert_eq!(rows[0].status, "succeeded");
         assert!(rows[0].message.contains("检查点"));
-        assert_eq!(rows[1].status, "failed");
+        assert_eq!(rows[1].status, "blocked");
         fs::write(
             job_dir(root, &jobs[0].id).unwrap().join("state.chk"),
             b"added later",
@@ -1519,7 +2808,7 @@ mod tests {
         drop(owner);
         enqueue(root, &exe, vec![item]).unwrap();
         let latest = read();
-        assert_eq!(latest["schema"], 4);
+        assert_eq!(latest["schema"], SCHEMA);
         assert_eq!(latest["rows"][0]["job"]["id"], id);
         assert_eq!(latest["rows"][0]["job"]["status"], "cancelled");
         assert_eq!(
@@ -1867,7 +3156,7 @@ mod tests {
         let jobs = enqueue(root, &exe, vec![draft("old", None)]).unwrap();
         schedule(root, &exe, || Ok(machine(4096)), |_, _, _| Ok(())).unwrap();
         let current: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        assert_eq!(current["schema"], 4);
+        assert_eq!(current["schema"], SCHEMA);
         let mut old = current["rows"].clone();
         for key in ["resources", "allocation", "maxParallel"] {
             old[0]["job"].as_object_mut().unwrap().remove(key);
@@ -1884,12 +3173,12 @@ mod tests {
         let bytes = fs::read(&path).unwrap();
         assert!(serde_json::from_slice::<Vec<Record>>(&bytes).is_err());
         let upgraded: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(upgraded["schema"], 4);
+        assert_eq!(upgraded["schema"], SCHEMA);
         let after = list(root).unwrap();
         assert_eq!(after.len(), 2);
         assert_eq!(after[0].id, jobs[0].id);
         assert_eq!(after[0].status, "succeeded");
-        fs::write(&path, br#"{"schema":5,"rows":[]}"#).unwrap();
+        fs::write(&path, br#"{"schema":7,"rows":[]}"#).unwrap();
         assert!(list(root).is_err());
     }
 
@@ -1936,6 +3225,7 @@ mod tests {
         let rows = &snapshot["rows"];
         for input in [
             snapshot.clone(),
+            serde_json::json!({"schema":4,"root":root,"rows":rows}),
             serde_json::json!({"schema":3,"rows":rows}),
             rows.clone(),
         ] {

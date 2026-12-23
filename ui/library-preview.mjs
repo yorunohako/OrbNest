@@ -1,17 +1,7 @@
 import { drawGrid } from './grid-render.mjs'
 import { icon } from './icons.mjs'
 
-// Rotate only a local copy. Drag axes stay aligned with the screen at every orientation.
-function rotate(atoms, yaw, pitch) {
-  const c = Math.cos(yaw), s = Math.sin(yaw), p = Math.cos(pitch), q = Math.sin(pitch)
-  for (const atom of atoms) {
-    const {x, y, z} = atom
-    const d = z*c - x*s
-    atom.x = x*c + z*s
-    atom.y = y*p - d*q
-    atom.z = y*q + d*p
-  }
-}
+import { bindNavigation, rotateCamera, zoomAt } from './navigation.mjs'
 
 export function mountPreview(element, item) {
   const [cx, cy, cz] = [1, 2, 3].map(i => {
@@ -20,14 +10,14 @@ export function mountPreview(element, item) {
   })
   const source = item.atoms.map(([element, x, y, z]) => ({element, x:x-cx, y:y-cy, z:z-cz}))
   const radius = Math.max(.57, ...source.map(a => Math.hypot(a.x, a.y, a.z) + .24))
-  const view = {x:0, y:0, z:0, yaw:0, pitch:0, dx:0, dy:0, zoom:1, width:radius*2, height:radius*2}
-  const grid = {bonds:item.bonds.map(([a, b, order]) => ({a, b, order}))}
+  const view = {x:0, y:0, z:0, yaw:0, pitch:0, roll:0, panX:0, panY:0, zoom:1, width:radius*2, height:radius*2}
+  const grid = {atoms:source,bonds:item.bonds.map(([a, b, order]) => ({a, b, order}))}
 
   const canvas = document.createElement('canvas'), buffer = document.createElement('canvas')
   const ctx = canvas.getContext('2d')
   const reset = document.createElement('button')
   canvas.tabIndex = 0
-  canvas.title = '拖动或方向键旋转，滚轮、双指或 ＋ − 缩放，双击或 0 复位'
+  canvas.title = '左键旋转，中键平移，右键绕视线轴旋转，滚轮或双指缩放，双击或 0 复位'
   canvas.setAttribute('aria-label', item.label + ' 三维预览。' + canvas.title)
   canvas.style.cssText = 'display:block;width:100%;height:100%;border-radius:10px;touch-action:none;cursor:grab'
   reset.type = 'button'
@@ -51,7 +41,7 @@ export function mountPreview(element, item) {
       buffer.width = w*ratio
       buffer.height = h*ratio
     }
-    const points = drawGrid(buffer, grid, [], view, {atoms:true, multiple:true, opacity:1})
+    const points = drawGrid(buffer, grid, [], view, {atoms:true, multiple:true, opacity:1,ratio:dpr*ratio})
     ctx.drawImage(buffer, 0, 0, w, h)
     const site = points[item.site]
     if (site) {
@@ -68,24 +58,26 @@ export function mountPreview(element, item) {
   function invalidate() {
     if (!frame) frame = requestAnimationFrame(paint)
   }
+  const fingers = new Map()
+  const nav=bindNavigation(canvas,{
+    getView:()=>view, accept:e=>e.pointerType!=='touch', enabled:()=>!fingers.size,
+    onChange:paint
+  })
   function fit() {
-    grid.atoms = source.map(a => ({...a}))
-    rotate(grid.atoms, -.22, .3)
-    view.zoom = 1
+    nav.cancel()
+    Object.assign(view,{yaw:-.22,pitch:.3,roll:0,panX:0,panY:0,zoom:1})
     invalidate()
   }
   function zoom(factor) {
-    view.zoom = Math.max(.5, Math.min(4, view.zoom*factor))
+    view.zoom = Math.max(.1, Math.min(8, view.zoom*factor))
     invalidate()
   }
-
-  const fingers = new Map()
   function spread() {
     const [a, b] = fingers.values()
     return Math.max(1, Math.hypot(a.clientX-b.clientX, a.clientY-b.clientY))
   }
   canvas.onpointerdown = event => {
-    if (event.button !== 0 || fingers.size >= 2) return
+    if (event.pointerType !== 'touch' || nav.active || fingers.size >= 2) return
     canvas.focus({preventScroll:true})
     canvas.setPointerCapture(event.pointerId)
     fingers.set(event.pointerId, event)
@@ -96,28 +88,25 @@ export function mountPreview(element, item) {
     if (!prev) return
     const distance = fingers.size === 2 ? spread() : 0
     fingers.set(event.pointerId, event)
-    if (distance) return zoom(spread()/distance)
-    const angle = Math.PI / Math.min(canvas.clientWidth, canvas.clientHeight)
-    rotate(grid.atoms, (event.clientX-prev.clientX)*angle, (event.clientY-prev.clientY)*angle)
+    if (distance) {
+      const [a,b]=fingers.values(), box=canvas.getBoundingClientRect()
+      zoomAt(view,(a.clientX+b.clientX-box.width)/2-box.left,
+        (a.clientY+b.clientY-box.height)/2-box.top,Math.log(spread()/distance))
+    } else rotateCamera(view,event.clientX-prev.clientX,event.clientY-prev.clientY,canvas.clientHeight)
     invalidate()
   }
   canvas.onpointerup = canvas.onpointercancel = canvas.onlostpointercapture = event => {
-    fingers.delete(event.pointerId)
+    if (!fingers.delete(event.pointerId)) return
     if (!fingers.size) canvas.style.cursor = 'grab'
-  }
-  canvas.onwheel = event => {
-    event.preventDefault()
-    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? canvas.clientHeight : 1
-    zoom(Math.exp(-event.deltaY*unit*.0018))
   }
   canvas.onkeydown = event => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return
     const angle = Math.PI/12
     switch (event.key) {
-      case 'ArrowLeft': rotate(grid.atoms, -angle, 0); break
-      case 'ArrowRight': rotate(grid.atoms, angle, 0); break
-      case 'ArrowUp': rotate(grid.atoms, 0, -angle); break
-      case 'ArrowDown': rotate(grid.atoms, 0, angle); break
+      case 'ArrowLeft': rotateCamera(view, -angle, 0, Math.PI); break
+      case 'ArrowRight': rotateCamera(view, angle, 0, Math.PI); break
+      case 'ArrowUp': rotateCamera(view, 0, -angle, Math.PI); break
+      case 'ArrowDown': rotateCamera(view, 0, angle, Math.PI); break
       case '+': case '=': zoom(1.15); break
       case '-': zoom(1/1.15); break
       case '0': fit(); break
@@ -132,6 +121,7 @@ export function mountPreview(element, item) {
   observer.observe(canvas, {box:'device-pixel-content-box'})
   fit()
   return () => {
+    nav.destroy()
     observer.disconnect()
     cancelAnimationFrame(frame)
     fingers.clear()

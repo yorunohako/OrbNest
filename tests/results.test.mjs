@@ -408,6 +408,20 @@ test('拒绝未知热化学校正、振动数量与分子不符和明确单位�
   }
 })
 
+test('无效值不能因其余频率恰好凑足自由度而通过，缺项和多项在 CSV 中给出同一排除原因', () => {
+  for (const [values,reason] of [
+    ['***** 110 220 310', /无效值/], ['', /未见振动频率/],
+    ['110 220', /自由度/], ['110 220 310 400', /自由度/],
+  ]) {
+    const records = pair()
+    records[0] = select('A', log('A').replace('11.23 220.58 3031.490', values))
+    const {delta, rows} = compareRecords(records)
+    assert.equal(delta, null)
+    assert.match(rows[0].reason, reason)
+    assert.ok(resultsCSV(records).includes(rows[0].reason))
+  }
+})
+
 test('IRC 统计行不切分作业或覆盖最后 SCF，下一段真实路由仍切分', () => {
   const stats = '  # OF POINTS ALONG THE PATH =   1\n  # OF STEPS =   1'
   const path = ['#p HF/STO-3G IRC=(Forward,MaxPoints=2)',' --------',

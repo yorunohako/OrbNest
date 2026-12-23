@@ -37,7 +37,11 @@ test('离线启动和刷新只显示我的项目，主动展开最近项目并�
     window.__TAURI__ = {core:{invoke:async (command,args) => {
       commands.push(command)
       switch (command) {
-        case 'recent_files': return [{name:file.name, path:file.path}]
+        case 'recent_files': return localStorage.getItem('hidden') ? [] : [{name:file.name, path:file.path}]
+        case 'forget_recent':
+          if (args.path !== file.path) throw Error('移除了其他项目')
+          localStorage.setItem('hidden','yes')
+          return
         case 'open_files': return [] // 取消手动选择
         case 'open_recent': if (args.path === file.path) return file; break
         case 'accept_project': if (args.path === file.path && args.digest) return true; break
@@ -81,5 +85,16 @@ test('离线启动和刷新只显示我的项目，主动展开最近项目并�
   assert.ok(await $('#recent').isHidden())
   await page.reload()
   await checkWelcome()
+  await $('#showRecent').click()
+  await $('[data-forget]').click()
+  await $('#recent p').waitFor()
+  assert.equal(await $('[data-recent]').count(),0)
+  assert.deepEqual(await fileCalls(), ['recent_files','forget_recent','recent_files'])
+  await page.reload()
+  await checkWelcome()
+  await $('#showRecent').click()
+  await $('#recent p').waitFor()
+  assert.equal(await $('[data-recent]').count(),0)
+  assert.deepEqual(await fileCalls(), ['recent_files'])
   assert.deepEqual(errors, [])
 })

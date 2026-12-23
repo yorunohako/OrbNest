@@ -1,0 +1,8 @@
+.version-badge{display:inline-flex;align-items:center;vertical-align:middle;font-size:11px;line-height:1.5;font-weight:550;border-radius:6px;letter-spacing:.02em;white-space:nowrap}
+.version-badge{margin-inline-start:10px;color:#4c565f;background:#e9ebed;padding:1px 6px}
+#titlebar{gap:4px;padding-inline:11px}
+#titlebar #traffic{gap:6px}
+aside{container-type:inline-size}
+.action-row button{min-width:0;padding-inline:3px;white-space:nowrap}
+#batchSteps{flex:.8}
+@media(max-width:1024px){.action-row button svg{display:none}}

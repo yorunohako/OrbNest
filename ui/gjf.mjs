@@ -386,6 +386,8 @@ export function parseGjf(text) {
   return result;
 }
 
+export { validate as validateField };
+
 function validate(key, value) {
   if (key === 'method' && isOniom(value)) return;
   if (key === 'method' && /^oniom\b/i.test(value)) throw new Error('ONIOM 请使用完整的两层方法和内置基组。');

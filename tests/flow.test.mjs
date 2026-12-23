@@ -2,11 +2,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   createProject, addBranches, editStep, checkProject, validateProject, defaults,
-  compatibleSource, structureIssue, projectStepIssues
+  compatibleSource, structureIssue, projectStepIssues, displayStepName
 } from '../ui/flow.mjs'
 import { findSites, inferBonds } from '../ui/molecule.mjs'
 import { glycerol } from './fixtures/molecules.mjs'
 import { makeGjf, parseGjf } from '../ui/gjf.mjs'
+import { editMolecule } from '../ui/builder-core.mjs'
 
 // 用甘油测试分支，项目和历史记录在内存中构造。
 const example = () => createProject('供氢位点', glycerol())
@@ -18,6 +19,35 @@ const branchProject = () => {
 const active = p => p.steps.find(step => step.id === p.activeId)
 const reopen = p => validateProject(JSON.parse(JSON.stringify(p)))
 const gjf = s => makeGjf(s.mol, s.settings, 'step')
+
+test('预设水的分支名与报错使用母体编号，导出的 GJF 仍按分支坐标顺序编号', () => {
+  const mol = editMolecule({atoms:[],bonds:[]},{type:'fragment',fragment:'solvWater',ids:[]})
+  const p = createProject('水',mol)
+  const sites = findSites(mol)
+  const next = reopen(addBranches(p,sites))
+  const [root,a,b] = next.steps
+  assert.deepEqual([a.name,b.name],['O1–H2','O1–H3'])
+  assert.equal(a.site.h,root.mol.atoms[1].id)
+  assert.deepEqual(a.mol.atoms,[mol.atoms[0],mol.atoms[2]])
+  assert.deepEqual(parseGjf(gjf(a)).mol.atoms.map(atom => atom.id),['O1','H2'])
+  assert.equal(structureIssue({...a,raw:gjf(a)}),'')
+  assert.throws(() => addBranches(p,[sites[0],sites[0]]),/重复.*O1–H2/)
+  assert.throws(() => addBranches(p,[sites[1]],[{charge:0,multiplicity:1}]),/O1–H3.*电子数/)
+})
+
+test('旧草稿只转换自动生成的位点名和副本后缀，保留自定名和缺失来源的名字', () => {
+  const mol = editMolecule({atoms:[],bonds:[]},{type:'fragment',fragment:'solvWater',ids:[]})
+  const [site] = findSites(mol)
+  const legacy = site.o + '–' + site.h
+  const step = {site,name:legacy}
+  assert.equal(displayStepName(step,mol),'O1–H2')
+  assert.equal(displayStepName(step),legacy)
+  assert.equal(displayStepName(step,{atoms:[]}),legacy)
+  assert.equal(displayStepName({...step,name:legacy+' · 后续 · 副本'},mol),'O1–H2 · 后续 · 副本')
+  assert.equal(displayStepName({...step,name:legacy+' · 自定'},mol),legacy+' · 自定')
+  assert.equal(displayStepName({...step,name:'水 · 优化'},mol),'水 · 优化')
+  assert.equal(step.name,legacy)
+})
 
 // 隔开的合成 XHn 片段只用于验证键与项目 ID 映射，不代表实验构型。
 function fragments(...elements) {

@@ -1,3 +1,5 @@
+import { cameraRotation } from './navigation.mjs'
+
 // Orthographic software rasterizer. The same Canvas 2D pixels are used in the
 // desktop view and exported PNG, including WebView2 without hardware WebGL.
 const atomColors = {
@@ -6,6 +8,19 @@ const atomColors = {
 }
 export const positive = [39,109,210], negative = [220,66,53], density = [29,155,148]
 const radius = atom => atom.element==='H' ? .15 : .23
+const hex = rgb => '#'+rgb.map(v=>v.toString(16).padStart(2,'0')).join('')
+const fromHex = color => [1,3,5].map(i=>parseInt(color.slice(i,i+2),16))
+
+export function gridColors(grid,meshes,atoms) {
+  const colors={}
+  if(atoms) for(const {element} of grid.atoms) colors[element]??=hex(atomColors[element]??[131,157,175])
+  if(grid.kind==='density') colors.density=hex(density)
+  else {
+    if(grid.potential || meshes.some(m=>m.level>0)) colors.positive=hex(positive)
+    if(grid.potential || meshes.some(m=>m.level<0)) colors.negative=hex(negative)
+  }
+  return colors
+}
 
 export function fitView(grid, meshes) {
   const lo=[Infinity,Infinity,Infinity],hi=[-Infinity,-Infinity,-Infinity]
@@ -29,28 +44,48 @@ export function fitView(grid, meshes) {
   const [x,y,z] = lo.map((v,i)=>(hi[i]+v)*.5)
   const [w,h,d] = lo.map((v,i)=>hi[i]-v)
   return {x,y,z,width:Math.hypot(w,d*.55),height:Math.hypot(h,d*.55),
-    yaw:-.25,pitch:.18,zoom:1,dx:0,dy:0}
+    yaw:-.25,pitch:.18,roll:0,zoom:1,panX:0,panY:0}
 }
 
 export function drawGrid(canvas,grid,meshes,view,options) {
-  const ctx=canvas.getContext('2d',{alpha:false})
+  const ctx=canvas.getContext('2d')
   if (!ctx) throw Error('无法创建绘图画布。')
   const w=canvas.width,h=canvas.height
   const image=ctx.createImageData(w,h)
   const pixels=image.data, depth=new Float32Array(w*h)
-  pixels.fill(255)
+  const palette={...atomColors,positive,negative,density}
+  for(const [key,value] of Object.entries(options.colors??{})) {
+    if(/^#[\da-f]{6}$/i.test(value)) palette[key]=fromHex(value)
+  }
+  const fill=options.background??'#ffffff'
+  if(fill!=='transparent') {
+    if(fill==='#ffffff') pixels.fill(255)
+    else {
+      ctx.fillStyle=fill
+      const [r,g,b]=fromHex(ctx.fillStyle)
+      for(let k=0;k<pixels.length;k+=4) {
+        pixels[k]=r
+        pixels[k+1]=g
+        pixels[k+2]=b
+        pixels[k+3]=255
+      }
+    }
+  }
   depth.fill(-Infinity)
   const scale=Math.min(.84*w/view.width,.79*h/view.height)*view.zoom
-  const ox=w*(.5+view.dx),oy=h*(.5+view.dy)
-  const c=Math.cos(view.yaw),s=Math.sin(view.yaw),p=Math.cos(view.pitch),q=Math.sin(view.pitch)
+  const ratio=options.ratio??1
+  const ox=w/2+(view.panX??0)*ratio,oy=h/2+(view.panY??0)*ratio
+  const rotation=cameraRotation(view)
+  function rotate(out,i,x,y,z) {
+    out[i]=rotation[0]*x+rotation[1]*y+rotation[2]*z
+    out[i+1]=rotation[3]*x+rotation[4]*y+rotation[5]*z
+    out[i+2]=rotation[6]*x+rotation[7]*y+rotation[8]*z
+  }
   function project(out,i,x,y,z) {
-    x-=view.x
-    y-=view.y
-    z-=view.z
-    const d=z*c-x*s
-    out[i]=ox+scale*(x*c+z*s)
-    out[i+1]=oy-scale*(y*p-d*q)
-    out[i+2]=scale*(y*q+d*p)
+    rotate(out,i,x-view.x,y-view.y,z-view.z)
+    out[i]=ox+scale*out[i]
+    out[i+1]=oy-scale*out[i+1]
+    out[i+2]*=scale
   }
 
   // A front surface tints the skeleton exactly once. Shared edges and folds do
@@ -61,11 +96,16 @@ export function drawGrid(canvas,grid,meshes,view,options) {
     const k=j*4
     const light=Math.max(0,-.42*nx+.52*ny+.74*nz)
     const gloss=Math.max(0,-.23*nx+.28*ny+.93*nz)
-    const brightness=(.59+.42*light+.055*nz)*Math.min(1,.6+.85*nz)*alpha
-    const shine=(gloss**30*91+(1-nz)**3*26)*alpha
-    pixels[k]=r*brightness+shine+(background?(1-alpha)*background[k]:0)
-    pixels[k+1]=g*brightness+shine+(background?(1-alpha)*background[k+1]:0)
-    pixels[k+2]=b*brightness+shine+(background?(1-alpha)*background[k+2]:0)
+    // Canvas ImageData stores straight alpha. Transparent pixels keep the full
+    // surface colour, while a solid atom behind the mesh stays opaque.
+    const under=background && background[k+3] ? 1-alpha : 0
+    const mix=under?alpha:1
+    const brightness=(.59+.42*light+.055*nz)*Math.min(1,.6+.85*nz)
+    const shine=gloss**30*91+(1-nz)**3*26
+    pixels[k]=Math.min(255,r*brightness+shine)*mix+(under?under*background[k]:0)
+    pixels[k+1]=Math.min(255,g*brightness+shine)*mix+(under?under*background[k+1]:0)
+    pixels[k+2]=Math.min(255,b*brightness+shine)*mix+(under?under*background[k+2]:0)
+    pixels[k+3]=255*(alpha+under)
   }
 
   function ball(a,b,r,color) {
@@ -89,7 +129,7 @@ export function drawGrid(canvas,grid,meshes,view,options) {
     points=grid.atoms.map(atom=>{
       const point=[]
       project(point,0,atom.x,atom.y,atom.z)
-      ball(point,point,Math.max(1,radius(atom)*scale),atomColors[atom.element]??[131,157,175])
+      ball(point,point,Math.max(1,radius(atom)*scale),palette[atom.element]??[131,157,175])
       return point
     })
     for(const {a,b,order} of grid.bonds) {
@@ -107,19 +147,16 @@ export function drawGrid(canvas,grid,meshes,view,options) {
       }
     }
   }
-  alpha=options.opacity
+  alpha=options.opacity??1
   if(alpha<1) background=pixels.slice()
 
   for(const {vertices:v,triangles,level} of meshes) {
     const mapped=grid.potential!=null
-    const color=level<0 ? negative : grid.kind==='density' ? density : positive
+    const color=level<0 ? palette.negative : grid.kind==='density' ? palette.density : palette.positive
     const a=new Float32Array(v.length)
     for(let k=0;k<v.length;k+=7) {
       project(a,k,v[k],v[k+1],v[k+2])
-      const d=v[k+5]*c-v[k+3]*s
-      a[k+3]=v[k+3]*c+v[k+5]*s
-      a[k+4]=v[k+4]*p-d*q
-      a[k+5]=v[k+4]*q+d*p
+      rotate(a,k+3,v[k+3],v[k+4],v[k+5])
       a[k+6]=v[k+6]
     }
     for(let i=0;i<triangles.length;i+=3) {
@@ -145,7 +182,7 @@ export function drawGrid(canvas,grid,meshes,view,options) {
           let [r,g,b]=color
           if(mapped) {
             const value=t*a[A+6]+u*a[B+6]+v*a[C+6]
-            const rgb=value<0?negative:positive, blend=Math.min(1,Math.abs(value)/options.range)
+            const rgb=value<0?palette.negative:palette.positive, blend=Math.min(1,Math.abs(value)/options.range)
             r=247+(rgb[0]-247)*blend
             g=247+(rgb[1]-247)*blend
             b=247+(rgb[2]-247)*blend

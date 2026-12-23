@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OrbNest</title>
+<title>OrbNest 1.0.0</title>
 <link rel="icon" href="mark.svg">
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="chrome.css">
@@ -23,11 +23,17 @@
 <link rel="stylesheet" href="path-view.css">
 <link rel="stylesheet" href="energy-view.css">
 <link rel="stylesheet" href="interaction-view.css">
+<link rel="stylesheet" href="batch-steps.css">
+<link rel="stylesheet" href="figure.css">
+<link rel="stylesheet" href="overlay.css">
+<link rel="stylesheet" href="handles.css">
+<link rel="stylesheet" href="studio.css">
+<link rel="stylesheet" href="workbench.css">
 </head>
 <body>
 <div id="shell" class="no-project">
 <aside>
-  <div id="titlebar" class="drag-area"><div id="traffic"><button data-window="close" title="关闭" aria-label="关闭"></button><button data-window="minimize" title="最小化" aria-label="最小化"></button><button data-window="toggle_fullscreen" title="全屏" aria-label="全屏"></button></div><img src="mark.svg" alt=""><strong>OrbNest</strong></div>
+  <div id="titlebar" class="drag-area"><div id="traffic"><button data-window="close" title="关闭" aria-label="关闭"></button><button data-window="minimize" title="最小化" aria-label="最小化"></button><button data-window="toggle_fullscreen" title="全屏" aria-label="全屏"></button></div><img src="mark.svg" alt=""><strong title="OrbNest 1.0.0">OrbNest</strong></div>
   <div class="find"><i data-icon="search"></i><input type="search" id="search" placeholder="搜索功能" aria-label="搜索功能"><kbd>Ctrl K</kbd></div>
   <nav id="nav">
     <button data-page="projects" data-icon="folder">我的项目</button>
@@ -60,7 +66,7 @@
       <div id="stage">
         <div id="viewer"></div>
         <div class="toolbox">
-          <button data-tool="navigate" data-icon="rotate" title="旋转与缩放"></button>
+          <button data-tool="navigate" data-icon="rotate" title="左键自由旋转 · 中键平移 · 右键绕视线轴旋转 · 滚轮指向缩放"></button>
           <button data-tool="select" data-icon="cursor" title="选取原子"></button>
           <button data-tool="measure" data-icon="measure" title="依次点选 2、3、4 个原子测距离、键角、二面角，Esc 清空"></button>
           <button data-tool="draw" data-icon="pencil" title="绘制原子与化学键"></button>
@@ -77,7 +83,7 @@
     <div id="sideTabs"><button data-tab="steps">计算步骤</button><button data-tab="params">参数与输入</button></div>
     <section id="steps">
       <div class="step-title"><h2>计算步骤</h2><b id="count"></b><span class="spacer"></span><button id="undo" data-icon="undo" title="撤销修改"></button><button id="redo" data-icon="redo" title="重做"></button></div>
-      <div class="action-row"><button id="add" data-icon="add">添加</button><button id="copy" data-icon="copy">复制</button></div>
+      <div class="action-row"><button id="add" data-icon="add">添加</button><button id="copy" data-icon="copy">复制</button><button id="batchSteps" aria-label="批量修改" title="批量修改方法、基组和溶剂">批改</button></div>
       <div id="stepList"></div>
       <div id="linkage"></div>
     </section>
@@ -99,7 +105,7 @@
     <div class="welcome-body">
       <div class="welcome-logo"><img src="mark.svg" alt=""></div>
       <h1>OrbNest</h1>
-      <p>分子构建与量子化学计算</p>
+      <p>分子构建与量子化学计算<span class="version-badge">1.0</span></p>
       <div class="welcome-actions">
         <button id="resume" hidden>
           <i data-icon="folder"></i><span><b></b><small></small></span><i data-icon="next"></i>

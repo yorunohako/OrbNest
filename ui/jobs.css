@@ -9,6 +9,29 @@
 .jobs-total{font-size:13px;color:var(--muted);margin-right:auto}
 .jobs-error,.jobs-note{font-size:13px;line-height:1.65;overflow-wrap:anywhere}
 .jobs-error,.jobs-inspector [data-cancel]{color:#aa352c}
+.jobs-toolbar{padding:7px 9px;display:flex;flex-wrap:wrap;align-items:center;gap:2px}
+.jobs-toolbar strong{margin-left:9px;font-weight:600}
+.jobs-toolbar button{padding:5px 7px;gap:4px;min-height:30px}
+.jobs-toolbar [data-multi][aria-pressed=true]{background:#ffffffbf;box-shadow:0 1px 2px #0001}
+.jobs-toolbar [data-remove]{color:var(--muted)}
+.jobs-toolbar [data-remove]:enabled:hover,.jobs-toolbar [data-multi][aria-pressed=true]+[data-remove]:enabled{color:#aa352c;background:#b938300e}
+.jobs-sidebar [data-remove-hint]{padding:9px 15px;border-top:1px solid var(--line);font-size:12px;max-height:6.7em;overflow:auto;user-select:text}
+.jobs-remove-list{overflow:auto;max-height:min(24vh,215px);border:1px solid var(--line);border-radius:11px;background:white;margin:2px 1px 12px;padding:0 12px}
+.jobs-remove-list .jobs-remove-subject{display:grid;grid-template-columns:1fr auto;gap:1px 10px;margin:0;padding:9px 0}
+.jobs-remove-list .jobs-remove-subject+.jobs-remove-subject{border-top:1px solid var(--line)}
+.jobs-remove-list .jobs-remove-subject strong{font-size:13px}
+.jobs-remove-list .jobs-remove-subject p:last-child{grid-column:1/-1}
+.jobs-remove-subject{margin:1px 0 14px;line-height:1.55;overflow-wrap:anywhere}
+.jobs-remove-subject strong{display:block;font-size:15px;font-weight:600}
+.jobs-remove-subject p{font-size:12px}
+.jobs-remove-choice{margin-top:15px;padding:13px 14px;background:#f3f3f1;border:1px solid var(--line);border-radius:12px}
+.jobs-remove-choice label{display:flex;align-items:center;gap:9px;margin:0;cursor:pointer;user-select:none;font-size:14px;font-weight:550}
+.jobs-remove-choice input{width:16px;height:16px;flex:none;margin:0;accent-color:var(--ink);cursor:pointer}
+.jobs-remove-choice label:has(:disabled),.jobs-remove-choice input:disabled{cursor:default;color:var(--muted)}
+.jobs-remove-choice p{margin:5px 0 0 25px;font-size:12px}
+.jobs-remove-choice code{display:block;margin:9px 0 0 25px;font:12px/1.5 Consolas,monospace;overflow-wrap:anywhere;white-space:pre-wrap;max-height:9em;overflow:auto;user-select:text}
+.jobs-foot .jobs-recycle{background:#b7352a;border-color:#a83229}
+.jobs-foot .jobs-recycle:hover{filter:brightness(1.08)}
 .jobs-error:not(:empty){margin-top:8px;max-height:5em;overflow:auto}
 .jobs-note{color:#855017}
 .jobs-choices{border:1px solid var(--line);border-radius:12px;background:#fff;margin:13px 0}
@@ -19,6 +42,11 @@
 .jobs-choices label{display:flex;align-items:center;gap:8px;margin:0;cursor:pointer;user-select:none;line-height:1.6;font-size:14px}
 .jobs-choices input[type=checkbox]{width:15px;height:15px;margin:0;cursor:pointer;accent-color:var(--ink);flex:none}
 .jobs-choices .jobs-source,.jobs-choices .jobs-follow{margin-top:7px;font-size:13px;font-weight:500}
+.jobs-relations{margin-top:8px;border-left:2px solid #d7d9d9;padding-left:11px}
+.jobs-relations label,.jobs-relations p,.jobs-origin{font-size:12px}
+.jobs-relations label:has([data-wait]:disabled){color:var(--muted);cursor:default}
+.jobs-relations [data-wait]:disabled{cursor:default}
+.jobs-origin{margin-top:5px;overflow-wrap:anywhere}
 .jobs-source select{flex:1;white-space:nowrap;text-overflow:ellipsis}
 .jobs-choices button.jobs-recent{justify-content:flex-start;white-space:normal;text-align:left;font-size:12px;padding:6px 8px;margin-top:5px;line-height:1.6;background:#f4f4f3}
 .jobs-choices button.jobs-recent:hover{background:#e9e9e8}
@@ -51,9 +79,20 @@
 .jobs-center [data-count]{margin-top:8px}
 .jobs-layout{flex:1;min-height:0;margin-top:18px;display:grid;grid-template-columns:minmax(225px,36%) minmax(0,1fr);border:1px solid var(--line);border-radius:14px;background:white;overflow:hidden;box-shadow:0 3px 14px #10131f04}
 .jobs-list,.jobs-inspector{overflow:auto;min-height:0}
-.jobs-list{padding:8px;background:linear-gradient(145deg,#f4f4f3,#ededec);border-right:1px solid var(--line)}
+.jobs-sidebar{display:flex;flex-direction:column;min-height:0;min-width:0;background:linear-gradient(145deg,#f4f4f3,#ededec);border-right:1px solid var(--line)}
+.jobs-list{padding:8px;flex:1;border-top:1px solid var(--line)}
 .jobs-list button{display:grid;width:100%;grid-template-columns:minmax(0,1fr) auto;gap:5px 9px;padding:12px;text-align:left;border:1px solid transparent;border-radius:10px}
 .jobs-list button[aria-current]{background:#fff;border-color:var(--line);box-shadow:0 2px 5px #00000006}
+.jobs-list button[role=checkbox]{grid-template-columns:18px minmax(0,1fr) auto}
+.jobs-list button[role=checkbox] small{grid-column:2/-1}
+.jobs-list button+button{margin-top:3px}
+.jobs-mark{display:none;color:transparent;grid-row:1/3;align-self:center;place-items:center;width:18px;height:18px;border-radius:50%;border:1px solid #9398a2;background:#fff}
+.jobs-mark svg{width:13px;height:13px;stroke-width:2.5}
+.jobs-list button[role=checkbox] .jobs-mark{display:grid}
+.jobs-list button[aria-checked=true]:not([aria-current]){background:#ffffff80}
+.jobs-list button[aria-checked=true] .jobs-mark{color:white;background:var(--ink);border-color:var(--ink)}
+.jobs-list button[role=checkbox]:disabled{opacity:.64;background:transparent;box-shadow:none}
+.jobs-list button[role=checkbox]:disabled .jobs-mark{border-color:#b1b5bb;background:#d5d7db}
 .jobs-list button b,.jobs-list button small{overflow:hidden;text-overflow:ellipsis}
 .jobs-list button small{grid-column:1/-1}
 .jobs-list button b{font-size:14px;font-weight:600}
@@ -71,6 +110,13 @@
 .jobs-inspector button{user-select:none}
 .jobs-attach{margin-top:20px}
 .jobs-attach p{margin-bottom:9px}
+.jobs-restart{margin-top:15px;padding-top:13px;border-top:1px solid var(--line)}
+.jobs-branch{margin:14px 0;padding-left:24px;overflow-wrap:anywhere;font-size:13px;line-height:1.55}
+.jobs-branch li+li{margin-top:8px}
+.jobs-reviewed{display:flex;align-items:center;gap:8px;cursor:pointer}
+.jobs-reviewed input{width:15px;height:15px;accent-color:var(--ink);margin:0;cursor:pointer}
+.jobs-inspector [data-message]:not(:empty){font-weight:500;color:var(--ink)}
+.jobs-inspector [data-state=blocked]::before{background:#b67028}
 .jobs-empty{margin:auto;text-align:center}
 .jobs-empty h2{margin:16px 0 7px}
 .jobs-empty svg{margin:auto;width:35px;height:35px;color:#75787e}
@@ -81,4 +127,6 @@
   .jobs-inspector dl{gap:6px 16px;margin:12px 0;padding:12px 0}
   .jobs-attach{margin-top:12px}
   .jobs-list button{padding:9px}
+  .jobs-toolbar{padding-inline:6px}
+  .jobs-toolbar button{padding-inline:5px}
 }

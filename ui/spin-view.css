@@ -10,7 +10,16 @@
 .spin-view .sv-head, .spin-view .sv-controls, .spin-view .sv-scale {
   display:flex; align-items:center; justify-content:space-between; gap:12px;
 }
+.spin-view .sv-head { flex-wrap:wrap }
 .spin-view .sv-head>div { min-width:0 }
+.spin-view .sv-head>div:first-child { flex:1 1 220px }
+.spin-view .sv-mode { display:flex; gap:2px; padding:3px; background:#eeefef; border-radius:9px }
+.spin-view .sv-mode button {
+  padding:5px 10px; font-size:13px; background:none; border:0; border-radius:7px;
+}
+.spin-view .sv-mode button[aria-pressed=true] { background:#fff; box-shadow:0 1px 3px #0001; font-weight:600 }
+.spin-view .sv-mode button:disabled { color:#777; cursor:default }
+.spin-view :is(button,input,summary):focus-visible { outline:2px solid #467169; outline-offset:1px }
 .spin-view .sv-head h3, .spin-view.spin-empty h3 { font-size:17px; font-weight:620; margin:0 }
 .spin-view .sv-source, .spin-view .sv-hint, .spin-view .sv-evidence, .spin-view .sv-count {
   font-size:12px; color:var(--sv-muted); overflow-wrap:anywhere; user-select:text;
@@ -66,6 +75,30 @@
 }
 .spin-view .sv-none { padding:34px 10px; color:var(--sv-muted); text-align:center }
 .spin-view .sv-evidence { border-top:1px solid var(--sv-line); margin-top:16px; padding-top:10px }
+.spin-view .sv-evidence summary { cursor:pointer }
+.spin-view .sv-evidence pre {
+  margin:8px 0 0; padding:9px 12px; background:#f5f6f7; color:#24272c; border-radius:8px;
+  font:12px/1.6 Consolas, monospace; white-space:pre-wrap; overflow-wrap:anywhere; user-select:text;
+}
+.results-page .r-site-map {
+  display:grid; grid-template-columns:minmax(0,1.2fr) minmax(235px,1fr); gap:16px;
+  padding:12px 16px; border-top:1px solid var(--r-line); align-items:center;
+}
+.results-page .r-site-canvas { display:block; height:clamp(188px,24cqi,304px) }
+.results-page .r-site-scale {
+  display:flex; align-items:center; gap:9px; margin:4px 6%; font-size:12px; color:var(--r-muted);
+}
+.results-page .r-site-scale i {
+  height:6px; flex:1; border-radius:4px; background:linear-gradient(to right,#2d5eb9,#299286,#cc4e27)
+}
+.results-page .r-site-info { display:grid; gap:9px; overflow-wrap:anywhere; user-select:text }
+.results-page .r-site-value { font-size:14px; font-weight:600 }
+.results-page .r-site-links { display:grid; justify-items:start; gap:6px; max-height:130px; overflow:auto }
+.results-page .r-site-links button { text-align:left }
+.results-page .r-site-figure>p { padding-top:8px }
+@container (max-width:590px) {
+  .results-page .r-site-map { grid-template-columns:minmax(0,1fr); gap:8px }
+}
 @container (max-width:765px) {
   .spin-view .sv-layout { gap:12px; grid-template-columns:minmax(0,1fr) minmax(288px,.95fr) }
   .spin-view .sv-stats { gap:8px }
@@ -74,6 +107,9 @@
 }
 @container (max-width:590px) {
   .spin-view .sv-layout { grid-template-columns:1fr }
+  .spin-view .sv-head>div:first-child { flex-basis:100% }
+  .spin-view .sv-head { gap:8px }
+  .spin-view .sv-mode button { padding-inline:7px }
   .spin-view .sv-stats { grid-template-columns:repeat(3,1fr) }
   .spin-view .sv-stats>div:nth-child(4) { grid-column:span 2 }
 }

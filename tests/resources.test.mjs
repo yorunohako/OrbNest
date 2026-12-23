@@ -8,10 +8,12 @@ const manual = (cores, memory) => ({ key:'manual', label:'指定', automatic:fal
 const MiB = 1024 ** 2
 
 test('原值换算与执行器一致，保留手动单位和默认值', () => {
-  assert.equal(describe(requested()), '1 核 / 256 MiB')
+  assert.equal(describe(requested()), '1 核 / 256 MB')
   assert.deepEqual(requested(2, '1 GB'), requested(2, '128mw'))
   assert.deepEqual(requested(2, '134217728'), requested(2, '1024MB'))
-  assert.equal(describe(requested(3, '65KB')), '3 核 / 65 KiB')
+  assert.equal(describe(requested(3, '65KB')), '3 核 / 65 KB')
+  assert.equal(describe({cores:2,memoryBytes:1024 ** 2}), '2 核 / 1 MB')
+  assert.equal(describe({cores:2,memoryBytes:1024}), '2 核 / 1 KB')
   assert.throws(() => requested(2, '0MW'), /正整数/)
   assert.throws(() => requested(2, '8PiB'), /单位/)
 })
@@ -67,14 +69,14 @@ test('混合模式无论顺序都为系统预留一核，双核机器也仅纯�
   for (const jobs of [[m,b],[b,m],[b,auto('b')]]) assert.equal(planResources(jobs,small,2).width,1)
 })
 
-test('不足两项只分一项，短时内存不足按最低值等待，超总预算禁止，手动可小于 512 MiB', () => {
+test('不足两项只分一项，短时内存不足按最低值等待，超总预算禁止，手动可小于 512 MB', () => {
   const jobs = [auto('a'), auto('b')]
   assert.equal(planResources(jobs, {...cap,availableMib:1535}, 2).width, 1)
   assert.equal(planResources(jobs, {...cap,availableMib:1536}, 2).width, 2)
   const paused = planResources(jobs, {...cap,availableMib:0}, 2).planned.get('a')
   assert.equal(paused.actual.memoryBytes, 512 * MiB)
   assert.match(paused.note, /等待/)
-  assert.throws(() => planResources(jobs, {...cap,memoryMib:767}, 2), /内存预算/)
+  assert.throws(() => planResources(jobs, {...cap,memoryMib:767}, 2), /256 MB.*内存预算/)
   assert.equal(planResources([manual(1,'128MB')], {...cap,memoryMib:384}, 1).width, 1)
 })
 

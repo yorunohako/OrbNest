@@ -1,4 +1,6 @@
-import { FRAGMENTS, measureGeometry } from './builder-core.mjs'
+import { editMolecule, FRAGMENTS, measureGeometry } from './builder-core.mjs'
+import { atomLabels, findHydrogenSites } from './molecule.mjs'
+import { graph, openValence } from './structure-check.mjs'
 import { catalog, catalogWithDrawings } from './catalog.mjs'
 import { icon } from './icons.mjs'
 
@@ -23,14 +25,42 @@ const orders = ['断开','单键','双键','三键','芳香键']
 const measures = {2:'键长',3:'键角',4:'二面角'}
 const format = n => String(Number(n.toFixed(6)))
 
-// 导入时已有的编号保持不变。新增原子按当前行号简写，避开已有编号。
-export function atomLabels(mol) {
-  const taken = new Set(mol.atoms.map(a => a.id))
-  return new Map(mol.atoms.map(({id,element},i) => {
-    const short = element + (i+1)
-    if (!/^[A-Z][a-z]?_[0-9a-f]{12}$/.test(id)) return [id,id]
-    return [id,taken.has(short) ? element + '·' + (i+1) : short]
-  }))
+export { atomLabels }
+
+// 锁保护原子身份与坐标。只锁定连接中心时，允许在它的空价或未锁定端氢处接枝。
+export function lockedControls({mol,ids,locks = []}) {
+  const blocked = new Set()
+  if (!locks.length) return blocked
+  const fixed = new Set(locks), selected = new Set(ids)
+  const includesLock = ids.some(id => fixed.has(id))
+  if (includesLock) {
+    blocked.add('replace')
+    blocked.add('delete')
+    if (ids.length === 1) blocked.add('position')
+  }
+  if (!ids.length || includesLock) {
+    blocked.add('translate')
+    blocked.add('rotate')
+    if (ids.length ? ids.every(id => fixed.has(id)) : mol.atoms.every(a => fixed.has(a.id))) blocked.add('tidy')
+  }
+  const sites = findHydrogenSites(mol)
+  if (sites.some(({o,h}) => fixed.has(h) && (!ids.length || selected.has(o) || selected.has(h))))
+    blocked.add('removeHydrogens')
+  if (ids.length === 1) {
+    const atom = mol.atoms.find(a => a.id === ids[0])
+    // 与 attachment 一致，饱和中心取代连接表中第一个符合条件的端氢。
+    const first = sites.find(site => site.o === ids[0])
+    let removesLock = atom?.element === 'H' && includesLock
+    if (first && fixed.has(first.h)) {
+      try { removesLock = openValence(atom,graph(mol).get(atom)) === 0 }
+      catch { removesLock = true }
+    }
+    if (removesLock) {
+      blocked.add('add')
+      blocked.add('fragment')
+    }
+  }
+  return blocked
 }
 
 function fragmentButton({id,label}) {
@@ -125,7 +155,8 @@ function markup() {
     <div data-view="list">
       <div class="bc-row bc-search"><input type="search" placeholder="筛选元素或原子编号" aria-label="筛选元素或原子编号"><button data-action="all">全选</button></div>
       <div class="bc-row bc-list-info"><small></small><button data-action="geo">调整几何${icon('next')}</button></div>
-      <div class="bc-grid bc-columns"><span>顺序</span><span>原子</span><span>X</span><span>Y</span><span>Z (Å)</span></div>
+      <p class="bc-numbering" hidden>原子沿用母体编号。GJF 列按本步坐标行从 1 编号。</p>
+      <div class="bc-grid bc-columns"><span title="选择顺序">顺序</span><span>原子</span><span title="本步 GJF 坐标行号">GJF</span><span>X</span><span>Y</span><span>Z (Å)</span></div>
       <div class="bc-atoms"></div>
       <div class="bc-row bc-pager"><button data-action="prev">上一页</button><small></small><button data-action="next">下一页</button></div>
     </div>
@@ -144,7 +175,7 @@ export function bindBuilder(el, actions) {
   const action = name => $(`[data-action="${name}"]`)
   const form = name => $(`[data-op="${name}"]`)
   const body = $('.bc-body')
-  let pane = 'build', state, labels, page = 0, results = []
+  let pane = 'build', state, labels, lineNumbers, blocked = new Set(), page = 0, results = []
   const pageSize = 80
 
   function show(name) {
@@ -159,7 +190,7 @@ export function bindBuilder(el, actions) {
     const group = $('[name=fragments]').value
     const items = group === '常用' ? common.map(id => FRAGMENTS.find(f => f.id === id)) : FRAGMENTS.filter(f => f.group === group)
     $('.bc-frags').innerHTML = items.map(fragmentButton).join('')
-    for (const b of all('[data-fragment]')) b.disabled = state.ids.length > 1
+    for (const b of all('[data-fragment]')) b.disabled = state.ids.length > 1 || blocked.has('fragment')
   }
 
   function drawList() {
@@ -181,8 +212,9 @@ export function bindBuilder(el, actions) {
       row.className = 'bc-grid'
       row.dataset.index = String(page * pageSize + i)
       row.setAttribute('aria-pressed', order.has(a.id))
-      row.title = `${a.id} · ${a.element}  (${axes.map(k => a[k]).join(', ')}) Å`
-      for (const value of [order.get(a.id) ?? '', labels.get(a.id), ...axes.map(k => a[k].toFixed(3))]) {
+      const label = labels.get(a.id), line = lineNumbers.get(a.id)
+      row.title = `${label} · GJF 坐标第 ${line} 行 · ${a.element}  (${axes.map(k => a[k]).join(', ')}) Å`
+      for (const value of [order.get(a.id) ?? '', label, line, ...axes.map(k => a[k].toFixed(3))]) {
         const cell = document.createElement('span')
         cell.textContent = value
         row.append(cell)
@@ -209,6 +241,7 @@ export function bindBuilder(el, actions) {
     const target = $('.bc-target')
     target.hidden = action('reverse').hidden = !kind
     target.querySelector('input').disabled = !kind
+    target.querySelector('button').disabled = !kind
     form('geometry').querySelector('h3').textContent = kind || '键长、键角与二面角'
     hint.textContent = '依次选择 2、3 或 4 个相连原子，调整键长、键角或二面角。'
     form('translate').hidden = !mol.atoms.length
@@ -229,6 +262,15 @@ export function bindBuilder(el, actions) {
       hint.textContent = `当前 ${format(value)} ${unit} · 移动 ${labels.get(ids.at(-1))} 一侧`
       target.querySelector('small').textContent = unit
       target.querySelector('input').value = format(value)
+      if (state.locks?.length) {
+        // 与拖动手柄相同，试算一次微调以覆盖选区外跟随移动的锁点。反向选择仍可用。
+        const delta = n === 2 ? .01 : value > 179 ? -1 : 1
+        try { editMolecule(mol,{type:'geometry',ids,value:value+delta},{locks:state.locks}) }
+        catch (error) {
+          hint.textContent = error.message
+          target.querySelector('input').disabled = target.querySelector('button').disabled = true
+        }
+      }
     } catch (error) {
       hint.textContent = error.message
       target.hidden = true
@@ -240,8 +282,15 @@ export function bindBuilder(el, actions) {
     const {mol,ids,element,tool,readOnly,canUndo,canRedo} = next
     const n = ids.length
     const single = n === 1 && mol.atoms.find(a => a.id === ids[0])
-    const changed = !state || state.mol !== mol || state.ids.length !== n || state.ids.some((id,i) => id !== ids[i])
-    if (state?.mol !== mol) labels = atomLabels(mol)
+    const labelsChanged = state?.mol !== mol || state?.originMol !== next.originMol
+    const changed = labelsChanged || state.ids.length !== n || state.ids.some((id,i) => id !== ids[i])
+    const locksChanged = state?.locks?.length !== next.locks?.length || next.locks?.some((id,i) => id !== state?.locks?.[i])
+    if (changed || locksChanged) blocked = lockedControls(next)
+    if (state?.mol !== mol) lineNumbers = new Map(mol.atoms.map((a,i) => [a.id,i+1]))
+    if (labelsChanged) {
+      labels = atomLabels(mol,next.originMol)
+      $('.bc-numbering').hidden = !next.originMol
+    }
     state = next
     action('undo').disabled = !canUndo
     action('redo').disabled = !canRedo
@@ -254,17 +303,23 @@ export function bindBuilder(el, actions) {
     action('deselect').hidden = !n
     const selection = $('.bc-ids')
     selection.textContent = n ? ids.slice(0,4).map(id => labels.get(id)).join(' → ') + (n > 4 ? ' …' : '') : '框选或按 Shift 追加'
-    selection.title = n ? ids.slice(0,50).join(' → ') + (n > 50 ? ' …' : '') : ''
+    selection.title = n ? ids.slice(0,50).map(id => labels.get(id)).join(' → ') + (n > 50 ? ' …' : '') : ''
     action('element').querySelector('b').textContent = element
     action('add').textContent = single ? '连接原子' : '添加原子'
-    action('add').disabled = n > 1
-    action('replace').disabled = action('delete').disabled = !n
-    $('.bc-atom-hint').textContent = n > 1 ? '可批量替换或删除' : single ? (single.element === 'H' ? '连接时取代所选氢' : '饱和时自动替换端氢') : '单选后可连接或替换'
-    $('.bc-frag-hint').textContent = n > 1 ? '请单选或取消选择' : single ? `连接到 ${labels.get(single.id)}` : '独立插入 · 自动补氢'
+    action('add').disabled = n > 1 || blocked.has('add')
+    for (const name of ['replace','delete']) action(name).disabled = !n || blocked.has(name)
+    $('.bc-atom-hint').textContent = blocked.has('replace') ? '锁定原子不可替换或删除' :
+      blocked.has('add') ? '待取代的氢已锁定' :
+      n > 1 ? '可批量替换或删除' : single ? (single.element === 'H' ? '连接时取代所选氢' : '饱和时自动替换端氢') : '单选后可连接或替换'
+    $('.bc-frag-hint').textContent = blocked.has('fragment') ? '待取代的氢已锁定' :
+      n > 1 ? '请单选或取消选择' : single ? `连接到 ${labels.get(single.id)}` : '独立插入 · 自动补氢'
     if (!$('.bc-frags').childElementCount) fragments()
-    for (const b of all('[data-fragment]')) b.disabled = n > 1
+    for (const b of all('[data-fragment]')) b.disabled = n > 1 || blocked.has('fragment')
     for (const scope of all('.bc-scope')) scope.textContent = n ? `所选 ${n} 个原子` : '全部原子'
-    for (const name of ['addHydrogens','removeHydrogens','tidy']) action(name).disabled = !mol.atoms.length
+    for (const name of ['addHydrogens','removeHydrogens','tidy']) action(name).disabled = !mol.atoms.length || blocked.has(name)
+    for (const name of ['position','translate','rotate']) {
+      for (const field of form(name).elements) field.disabled = blocked.has(name)
+    }
     const bond = n === 2 && mol.bonds.find(({a,b}) => ids.includes(a) && ids.includes(b))
     $('.bc-bond-hint').textContent = n !== 2 ? '选择两个原子以建键或修改键级' : bond ? `当前为${orders[bond.order]}` : '未成键'
     for (const b of all('[data-order]')) {
@@ -272,7 +327,7 @@ export function bindBuilder(el, actions) {
       b.disabled = n !== 2 || (!order && !bond)
       b.setAttribute('aria-pressed',order === bond?.order)
     }
-    if (changed) geometry(single)
+    if (changed || (locksChanged && n > 1)) geometry(single)
     else if (!n) form('position').querySelector('button').textContent = `添加 ${element}`
     if (pane === 'list') drawList()
   }
@@ -294,9 +349,10 @@ export function bindBuilder(el, actions) {
       if (state.readOnly || el.hidden) return
       button.disabled = false
       button.focus({preventScroll:true})
-      openLibrary({items,selected:state.ids.length, currentMult:state.mol.atoms.length ? state.multiplicity : 1,
+      openLibrary({items,selected:blocked.has('fragment') ? 0 : state.ids.length, currentMult:state.mol.atoms.length ? state.multiplicity : 1,
         onInsert(id, attach, coupling) {
           if (state.readOnly || (attach && state.ids.length !== 1)) throw new Error('请关闭结构库并重新选择原子')
+          if (attach && blocked.has('fragment')) throw new Error('待取代的氢已锁定，请解锁或改为独立放置。')
           edit('fragment',{fragment:id,ids:attach ? [...state.ids] : [],coupling})
           return true
         }
@@ -337,7 +393,7 @@ export function bindBuilder(el, actions) {
   el.addEventListener('submit', guarded(event => {
     event.preventDefault()
     const {dataset:{op},elements:fields} = event.target
-    if (event.target.hidden || state.readOnly) return
+    if (event.target.hidden || state.readOnly || blocked.has(op) || (op === 'geometry' && fields.value.disabled)) return
     if (op === 'geometry' && !$('.bc-target').hidden) return edit(op,{value:fields.value.valueAsNumber})
     if (op === 'rotate') return edit(op,{axis:fields.axis.value,angle:fields.angle.valueAsNumber})
     if (op === 'translate') return edit(op,{delta:axes.map(k => fields['translate-' + k].valueAsNumber)})

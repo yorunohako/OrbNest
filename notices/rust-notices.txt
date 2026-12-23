@@ -1,4 +1,4 @@
-OrbNest 0.5.0 for Windows
+OrbNest 1.0.0 for Windows
 Third-party notices for Rust dependencies
 ============================================================================
 

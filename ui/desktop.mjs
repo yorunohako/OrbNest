@@ -1,4 +1,4 @@
-import { restoreRecord } from './results.mjs'
+import { readResult } from './results.mjs'
 
 const types = new Map([
   ['project', ['orbp']],
@@ -55,9 +55,13 @@ export const jobApi = {
   list: () => jobCall('job_list'),
   submit: (batch, expectedExe) => jobCall('job_submit', {batch, expectedExe}),
   cancel: id => jobCall('job_cancel', {id}),
+  remove: (id, deleteFiles = false) => jobCall('job_delete', {id, deleteFiles}),
+  removeMany: (ids, deleteFiles = false) => jobCall('job_delete_many', {ids, deleteFiles}),
   read: id => jobCall('job_read', {id,kind:'log'}),
+  preview: id => jobCall('job_log_preview', {id}),
   input: id => jobCall('job_read', {id,kind:'input'}),
   source: id => jobCall('job_read', {id,kind:'source'}),
+  restartPreview: id => jobCall('job_restart_preview', {id}),
   folder: id => jobCall('job_folder', {id})
 }
 
@@ -75,8 +79,8 @@ function selectFiles(extensions, multiple, folder) {
   })
 }
 
-async function readBrowserText(file, structure = false) {
-  if (file.size > maxFileSize) throw new Error('单个文件超过 64 MB')
+async function readBrowserText(file, structure = false, log = false) {
+  if (file.size > (log ? 2 : 1)*maxFileSize) throw new Error(log ? '单份日志超过 128 MB' : '单个文件超过 64 MB')
   return new TextDecoder('utf-8', {fatal:true, ignoreBOM:structure}).decode(await file.arrayBuffer())
 }
 
@@ -86,6 +90,7 @@ export async function openFiles(kind, multiple = false) {
   const invoke = native()
   if (invoke) return invoke('open_files', {kind, multiple})
   const folder = kind === 'logFolder'
+  const isLog = kind === 'log' || folder
   const files = await selectFiles(extensions, multiple, folder)
   const results = []
   let bytes = 0
@@ -97,15 +102,15 @@ export async function openFiles(kind, multiple = false) {
     bytes += file.size
     if (bytes > 128 * 1024 ** 2 || results.length >= 256) throw new Error('请分批导入，每批不超过 256 个文件和 128 MB')
     const path = file.webkitRelativePath || file.name
-    const text = await readBrowserText(file, kind === 'structure')
-    if (kind === 'log' || folder) browserSources.set(path, file)
-    results.push({name:file.name, path, text})
+    const text = await readBrowserText(file, kind === 'structure',isLog)
+    results.push({name:file.name, path, text, file})
   }
   if (folder && files.length && !results.length) throw new Error('所选文件夹中没有 LOG 或 OUT 文件')
-  return results
+  if (isLog) for (const row of results) browserSources.set(row.path,row.file)
+  return results.map(({name,path,text})=>({name,path,text}))
 }
 
-export async function saveText(name, text, path = null) {
+export async function saveText(name, text, path = null, newOnly = false) {
   const ext = extension(name)
   if (!['orbp','gjf','csv','sdf','mol','xyz'].includes(ext) || /[\\/:*?"<>|\x00-\x1F]/.test(name)) {
     throw new Error('保存名称应为单个 .orbp、.gjf、.csv、.sdf、.mol 或 .xyz 文件名')
@@ -113,9 +118,12 @@ export async function saveText(name, text, path = null) {
   if (path !== null && (ext !== 'orbp' || extension(path) !== 'orbp')) {
     throw new Error('只有项目可原地保存')
   }
+  if (typeof newOnly !== 'boolean' || (newOnly && (ext !== 'orbp' || path !== null))) {
+    throw new Error('旧项目副本只能另存为新的 .orbp 文件，请选择新文件')
+  }
   if (typeof text !== 'string') throw new Error('只能保存文本')
   const invoke = native()
-  if (invoke) return invoke('save_text', {name, text, path})
+  if (invoke) return invoke('save_text', newOnly ? {name, text, path, newOnly} : {name, text, path})
   const blob = new Blob([text], {type:'text/plain;charset=utf-8'})
   if (blob.size > maxFileSize) throw new Error('单个文件超过 64 MB')
   const a = document.createElement('a')
@@ -131,6 +139,12 @@ export async function recentFiles() {
   return invoke ? invoke('recent_files') : []
 }
 
+export async function forgetRecent(path) {
+  const invoke = native()
+  if (!invoke) throw new Error('最近项目仅在桌面版可用')
+  await invoke('forget_recent', {path})
+}
+
 export async function openRecent(path) {
   if (extension(path) !== 'orbp') throw new Error('请选择 OrbNest 项目')
   const invoke = native()
@@ -143,6 +157,13 @@ async function digestText(text) {
   return Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, '0')).join('')
 }
 
+// A pre-ID .orbp reopened without saving must still find jobs submitted
+// from that same file. Only its derived UUID is stored on the next save.
+export async function legacyProjectId(path,step) {
+  const hex = await digestText(JSON.stringify(['OrbNest',path,step]))
+  return [hex.slice(0,8),hex.slice(8,12),'8'+hex.slice(13,16),'8'+hex.slice(17,20),hex.slice(20,32)].join('-')
+}
+
 export async function acceptProject(file) {
   const invoke = native()
   if (invoke) await invoke('accept_project', {path:file.path, digest:await digestText(file.text)})
@@ -153,7 +174,7 @@ async function verifiedBrowserLog(source, digest) {
   try {
     const file = browserSources.get(source)
     if (!file) return null
-    const text = await readBrowserText(file)
+    const text = await readBrowserText(file,false,true)
     return digest === await digestText(text) ? text : null
   } catch {
     return null
@@ -179,7 +200,7 @@ export async function saveImage(name,canvas) {
   if (typeof name !== 'string' || !/\.png$/i.test(name) || /[\\/:*?"<>|\x00-\x1f]/.test(name))
     throw new Error('请指定单个 PNG 文件名。')
   const blob = await new Promise(resolve=>canvas.toBlob(resolve,'image/png'))
-  if (!blob || blob.size > 16*1024**2) throw new Error('无法生成图片或图片超过 16 MiB。')
+  if (!blob || blob.size > 16*1024**2) throw new Error('无法生成图片或图片超过 16 MB。')
   const invoke = native()
   if (invoke) return invoke('save_png',await blob.arrayBuffer())
   const a = document.createElement('a')
@@ -195,7 +216,7 @@ export async function checkSources(records) {
   // 按顺序核验，每次只接收一份原文。项目中的数值和证据行不能代替原始输出。
   for (const record of records) {
     const text = await projectLog(record)
-    checked.push(text === null ? {...record,available:false} : restoreRecord(record,text))
+    checked.push(text === null ? {...record,available:false} : await readResult(text,record.source,record))
   }
   return checked
 }

@@ -3,17 +3,17 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::ffi::OsStr;
 use std::fs::{self, File};
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::os::windows::{
     ffi::OsStrExt,
-    fs::MetadataExt,
+    fs::{MetadataExt, OpenOptionsExt},
     io::{AsRawHandle, FromRawHandle, OwnedHandle},
 };
 use std::path::Path;
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::{
     Foundation::*,
-    Storage::FileSystem::{GetDiskFreeSpaceExW, FILE_ATTRIBUTE_REPARSE_POINT},
+    Storage::FileSystem::{GetDiskFreeSpaceExW, FILE_ATTRIBUTE_REPARSE_POINT, FILE_SHARE_READ},
     System::{
         JobObjects::*,
         SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX},
@@ -28,6 +28,13 @@ pub struct Resources {
     pub memory_bytes: u64,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CheckpointMode {
+    None,
+    Inherit,
+    Restart,
+}
+
 struct Link0<'a> {
     body: &'a str,
     cpu: Option<&'a str>,
@@ -39,7 +46,7 @@ struct Link0<'a> {
 
 fn link0(input: &str) -> Result<Link0<'_>, String> {
     if input.len() > 64 * 1024 * 1024 {
-        return Err("单份 GJF 不得超过 64 MiB".into());
+        return Err("单份 GJF 不得超过 64 MB".into());
     }
     if input
         .bytes()
@@ -103,7 +110,7 @@ pub fn with_resources(input: &str, allocation: Resources) -> Result<String, Stri
         || allocation.memory_bytes == 0
         || !allocation.memory_bytes.is_multiple_of(1 << 20)
     {
-        return Err("分配核数须为正，内存须为正整数 MiB".into());
+        return Err("分配核数须为正，内存须为正整数 MB".into());
     }
     let link = link0(input)?;
     let mut output = input.to_string();
@@ -772,10 +779,18 @@ fn prepare_body(body: &str, seed: bool) -> Result<String, String> {
     }
     Ok(output)
 }
+pub(crate) fn execution_copy(
+    dir: &Path,
+    input: &str,
+    mode: CheckpointMode,
+) -> Result<String, String> {
+    prepare(dir, input, mode, usize::MAX, u64::MAX)
+}
+
 fn prepare(
     dir: &Path,
     input: &str,
-    has_seed: bool,
+    mode: CheckpointMode,
     cpus: usize,
     available: u64,
 ) -> Result<String, String> {
@@ -793,16 +808,35 @@ fn prepare(
     }
     if bytes > available {
         return Err(format!(
-            "内存超出当前物理内存限额（{} MiB）",
+            "内存超出当前物理内存限额（{} MB）",
             available >> 20
         ));
     }
-    if link.has_old && !has_seed {
+    if link.has_old && mode != CheckpointMode::Inherit {
         return Err("%oldchk 需要指定可信的上游检查点".into());
     }
-    let body = prepare_body(body, has_seed)?;
+    let body = if mode == CheckpointMode::Restart {
+        // The queue also regenerates this deck from the original, sealed source.
+        // A restart reads an already staged %chk and takes no title or geometry.
+        if !body.is_ascii()
+            || body.trim_end().contains('\n')
+            || !body.contains(" Opt=Restart")
+            || body.matches(" Opt=Restart").count() != 1
+        {
+            return Err("仅支持工作台预览生成的单段常规 Opt 续算".into());
+        }
+        let route = body.trim_end().replace(" Opt=Restart", " Opt");
+        validate_route(&route, false)?;
+        let (_, canonical) = restart_route(&route)?;
+        if body.trim_end() != canonical {
+            return Err("续算关键词与原任务不一致".into());
+        }
+        body.to_owned()
+    } else {
+        prepare_body(body, mode == CheckpointMode::Inherit)?
+    };
     let mut text = format!("%nprocshared={n}\n%mem={mem}\n");
-    if has_seed {
+    if mode == CheckpointMode::Inherit {
         text.push_str(&format!("%oldchk={}\n", dir.join("seed.chk").display()))
     }
     text.push_str(&format!(
@@ -873,7 +907,7 @@ struct Protocol {
 
 // Single route only. Check top-level keywords, including on continuation lines,
 // and keep nested groups (e.g. TD, CCSD(T), 6-31G(d,p)) together.
-fn validate_route(route: &str, seed: bool) -> Result<Protocol, String> {
+fn route_words(route: &str) -> Result<Vec<String>, String> {
     let route = route.to_ascii_lowercase();
     let route = route.strip_prefix('#').ok_or("缺少 # 计算关键词")?;
     let mut words = Vec::new();
@@ -924,6 +958,11 @@ fn validate_route(route: &str, seed: bool) -> Result<Protocol, String> {
     if !word.is_empty() {
         words.push(word)
     }
+    Ok(words)
+}
+
+fn validate_route(route: &str, seed: bool) -> Result<Protocol, String> {
+    let words = route_words(route)?;
     if words.iter().any(|w| w.starts_with("oniom(")) {
         if seed {
             return Err("ONIOM 仅支持显式内联坐标和连接表".into());
@@ -964,6 +1003,11 @@ fn validate_route(route: &str, seed: bool) -> Result<Protocol, String> {
             .filter(|s| !s.is_empty());
         let mut needs_seed = false;
         for p in parts {
+            if p == "restart" {
+                return Err(
+                    "请从已停止的单段常规 Opt 作业预览并确认续算，普通提交不接受 Restart".into(),
+                );
+            }
             if p.starts_with("ext")
                 || p.starts_with("iop")
                 || p.starts_with("nbo6")
@@ -1020,7 +1064,6 @@ fn validate_route(route: &str, seed: bool) -> Result<Protocol, String> {
                     | "allcheck"
                     | "checkpoint"
                     | "chkbasis"
-                    | "restart"
                     | "readfc"
                     | "readopt"
                     | "readcartesianfc"
@@ -1050,6 +1093,605 @@ fn validate_route(route: &str, seed: bool) -> Result<Protocol, String> {
         return Err("请指定支持的计算方法".into());
     }
     Ok(spec)
+}
+
+fn restart_route(route: &str) -> Result<(String, String), String> {
+    const UNSUPPORTED: &str =
+        "实验续算仅支持单段、显式笛卡尔坐标、内置基组的常规 Opt。请从末态新建草稿";
+    let mut level = None;
+    let mut opt = false;
+    let mut options = String::new();
+    for (i, w) in route_words(route)?.into_iter().enumerate() {
+        let key = w.split(['(', '=', '/']).next().unwrap();
+        if i == 0 && matches!(w.as_str(), "p" | "n") {
+            continue;
+        }
+        if matches!(w.as_str(), "opt" | "optimization") && !opt {
+            opt = true;
+        } else if method(&w)
+            && level.is_none()
+            && w.split_once('/')
+                .is_some_and(|(_, b)| !matches!(b, "gen" | "genecp" | "chkbasis" | "chkbasisset"))
+        {
+            level = Some(w);
+        } else if matches!(
+            key,
+            "nosymm"
+                | "nosymmetry"
+                | "int"
+                | "integral"
+                | "scf"
+                | "empiricaldispersion"
+                | "5d"
+                | "6d"
+                | "7f"
+                | "10f"
+        ) {
+            options.push(' ');
+            options.push_str(&w);
+        } else {
+            return Err(UNSUPPORTED.into());
+        }
+    }
+    let method = level.filter(|_| opt).ok_or(UNSUPPORTED)?;
+    let route = format!("#p {method} Opt=Restart{options}");
+    Ok((method, route))
+}
+
+pub(crate) fn restart_deck(input: &str) -> Result<(String, String), String> {
+    let link = link0(input)?;
+    let body = link.body.replace("\r\n", "\n");
+    prepare_body(&body, false)?;
+    let mut rest = body.as_str();
+    let route = section(&mut rest, "计算关键词")?.replace('\n', " ");
+    let (method, route) = restart_route(&route)?;
+    section(&mut rest, "标题")?;
+    let molecule = section(&mut rest, "分子")?;
+    if link.has_old
+        || !rest.trim().is_empty()
+        || molecule.lines().skip(1).any(|l| {
+            let mut cols = l.split_ascii_whitespace();
+            cols.next().and_then(element).is_none()
+                || cols.clone().count() != 3
+                || !cols.all(number)
+        })
+    {
+        return Err("多段、附加输入、冻结原子或非笛卡尔坐标请从末态新建草稿".into());
+    }
+    let input = format!(
+        "%nprocshared={}\n%mem={}\n%chk=state.chk\n{route}\n\n",
+        link.requested.cores, link.mem_text
+    );
+    Ok((method, input))
+}
+
+fn element(label: &str) -> Option<u8> {
+    const ELEMENTS: &str = "h he li be b c n o f ne na mg al si p s cl ar k ca sc ti v cr mn fe co ni cu zn ga ge as se br kr rb sr y zr nb mo tc ru rh pd ag cd in sn sb te i xe cs ba la ce pr nd pm sm eu gd tb dy ho er tm yb lu hf ta w re os ir pt au hg tl pb bi po at rn fr ra ac th pa u np pu am cm bk cf es fm md no lr rf db sg bh hs mt ds rg cn nh fl mc lv ts og";
+    label
+        .parse::<u8>()
+        .ok()
+        .filter(|n| (1..=118).contains(n))
+        .or_else(|| {
+            let symbol = label.trim_end_matches(|c: char| c.is_ascii_digit());
+            ELEMENTS
+                .split_ascii_whitespace()
+                .position(|s| s.eq_ignore_ascii_case(symbol))
+                .map(|i| i as u8 + 1)
+        })
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct Identity {
+    atoms: Vec<u8>,
+    charge: i32,
+    spin: u32,
+    transition: bool,
+    frequencies: bool,
+}
+
+fn identity(
+    input: &str,
+    parent: Option<&Identity>,
+    mode: CheckpointMode,
+) -> Result<Identity, String> {
+    let body = link0(input)?.body.replace("\r\n", "\n");
+    let mut rest = body.as_str();
+    let route = section(&mut rest, "计算关键词")?.replace('\n', " ");
+    if mode == CheckpointMode::Restart {
+        return parent.cloned().ok_or("续算缺少原作业身份".into());
+    }
+    let spec = validate_route(&route, parent.is_some())?;
+    if spec.scan || spec.oniom || spec.fragments.is_some() || spec.modred {
+        return Err("扫描、约束、分层或分片任务请人工复核末态，暂不自动继承".into());
+    }
+    let mut transition = false;
+    let mut frequencies = false;
+    for word in route_words(&route)? {
+        let key = word.split(['(', '=', '/']).next().unwrap();
+        let tokens = word.split(|c: char| !c.is_ascii_alphanumeric());
+        match key {
+            "opt" | "optimization" => {
+                for token in tokens {
+                    match token {
+                        "ts" | "qst2" | "qst3" => transition = true,
+                        "saddle" | "conical" => {
+                            return Err("请人工复核特殊驻点，不能自动继承".into())
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            "freq" | "frequency" => frequencies = true,
+            "irc" | "ircmax" => {
+                if tokens
+                    .clone()
+                    .any(|t| matches!(t, "rcfc" | "readfc" | "readcartesianfc"))
+                    && !parent.is_some_and(|p| p.transition && p.frequencies)
+                {
+                    return Err("IRC 读取力常数需要已核实且恰有一个虚频的过渡态检查点".into());
+                }
+            }
+            _ => {}
+        }
+    }
+    let (charge, spin, atoms) = if spec.geometry == Geometry::AllCheck {
+        let p = parent.ok_or("缺少完整结构来源")?;
+        (p.charge, p.spin, p.atoms.clone())
+    } else {
+        section(&mut rest, "标题")?;
+        let mut molecule = section(&mut rest, "分子")?.lines();
+        let mut state = fields(molecule.next().ok_or("缺少电荷与多重度")?);
+        let charge = state
+            .next()
+            .and_then(|s| s.parse().ok())
+            .ok_or("无法核对电荷")?;
+        let spin = state
+            .next()
+            .and_then(|s| s.parse().ok())
+            .ok_or("无法核对多重度")?;
+        let atoms = if spec.geometry == Geometry::Check {
+            parent.ok_or("缺少结构来源")?.atoms.clone()
+        } else {
+            molecule
+                .map(|line| fields(line).next().and_then(element))
+                .collect::<Option<Vec<_>>>()
+                .ok_or("无法核对输入元素或原子顺序")?
+        };
+        (charge, spin, atoms)
+    };
+    if atoms.is_empty() || atoms.len() > 100_000 || parent.is_some_and(|p| p.atoms != atoms) {
+        return Err("无法匹配上游元素、原子数或排列，请复核来源".into());
+    }
+    Ok(Identity {
+        atoms,
+        charge,
+        spin,
+        transition,
+        frequencies,
+    })
+}
+
+pub(crate) fn check_inheritance(input: &str, parent: &Identity) -> Result<(), String> {
+    let body = link0(input)?.body.replace("\r\n", "\n");
+    let route = section(&mut body.as_str(), "计算关键词")?.replace('\n', " ");
+    if validate_route(&route, false).is_ok() {
+        return Err("本步没有读取检查点的关键词，请仅设置等待顺序".into());
+    }
+    identity(input, Some(parent), CheckpointMode::Inherit).map(|_| ())
+}
+
+struct Orientation {
+    linear: bool,
+    positions: Vec<[f64; 3]>,
+}
+
+// Hash the original bytes (including line endings) exactly once, even when
+// peeking at a wrapped route. Bound each physical line, never the whole log.
+const MAX_LOG_LINE: u64 = 1 << 20;
+struct LogLines<R> {
+    reader: BufReader<R>,
+    buffer: Vec<u8>,
+    pending: bool,
+    digest: Sha256,
+    finished: bool,
+}
+
+impl<R: Read> LogLines<R> {
+    fn new(log: R) -> Self {
+        Self {
+            reader: BufReader::new(log),
+            buffer: Vec::new(),
+            pending: false,
+            digest: Sha256::new(),
+            finished: false,
+        }
+    }
+
+    fn next(&mut self) -> Result<Option<&str>, String> {
+        self.next_if(|_| true)
+    }
+
+    fn next_if(&mut self, accept: impl FnOnce(&str) -> bool) -> Result<Option<&str>, String> {
+        if !self.pending {
+            self.buffer.clear();
+            let n = (&mut self.reader)
+                .take(MAX_LOG_LINE + 1)
+                .read_until(b'\n', &mut self.buffer)
+                .map_err(error)?;
+            if n == 0 {
+                return Ok(None);
+            }
+            if n as u64 > MAX_LOG_LINE {
+                return Err("日志单行超过 1 MB，无法核验完整内容".into());
+            }
+            self.digest.update(&self.buffer);
+            if !self.buffer.trim_ascii().is_empty() {
+                self.finished = finished(Some(0), &self.buffer);
+            }
+        }
+        let raw = std::str::from_utf8(&self.buffer).map_err(|_| "日志含无效的 UTF-8 字符")?;
+        let line = raw
+            .strip_suffix('\n')
+            .map(|s| s.strip_suffix('\r').unwrap_or(s))
+            .unwrap_or(raw);
+        self.pending = !accept(line);
+        Ok((!self.pending).then_some(line))
+    }
+}
+
+// Check every orientation, including the final one. Truncation, a reordered
+// element or a bad centre index must not fall back to the preceding geometry.
+fn orientation(lines: &mut LogLines<impl Read>, atoms: &[u8]) -> Result<Orientation, String> {
+    let separator = |s: &str| s.trim().len() >= 4 && s.trim().bytes().all(|b| b == b'-');
+    let invalid = "日志坐标表不完整，或原子编号、元素与提交结构不符";
+    if !separator(lines.next()?.ok_or(invalid)?)
+        || !lines.next()?.ok_or(invalid)?.contains("Angstroms")
+    {
+        return Err(invalid.into());
+    }
+    lines.next()?.ok_or(invalid)?;
+    if !separator(lines.next()?.ok_or(invalid)?) {
+        return Err(invalid.into());
+    }
+    let mut origin = [0.; 3];
+    let mut axis = [0.; 3];
+    let mut linear = true;
+    let mut positions = Vec::with_capacity(atoms.len());
+    for (i, &element) in atoms.iter().enumerate() {
+        let mut cols = lines.next()?.ok_or(invalid)?.split_ascii_whitespace();
+        if cols.next().and_then(|s| s.parse::<usize>().ok()) != Some(i + 1)
+            || cols.next().and_then(|s| s.parse::<u8>().ok()) != Some(element)
+            || cols.next().and_then(|s| s.parse::<i32>().ok()).is_none()
+        {
+            return Err(invalid.into());
+        }
+        let mut vector = [0.; 3];
+        for k in 0..3 {
+            vector[k] = cols.next().and_then(numeric).ok_or(invalid)? - origin[k];
+        }
+        if cols.next().is_some() {
+            return Err(invalid.into());
+        }
+        positions.push(if i == 0 { [0.; 3] } else { vector });
+        match i {
+            0 => origin = vector,
+            1 => axis = vector,
+            _ => {
+                for k in 0..3 {
+                    let j = (k + 1) % 3;
+                    linear &= (axis[k] * vector[j] - axis[j] * vector[k]).abs() < 1e-5;
+                }
+            }
+        }
+    }
+    if !separator(lines.next()?.ok_or(invalid)?) {
+        return Err(invalid.into());
+    }
+    Ok(Orientation { linear, positions })
+}
+
+// Gaussian may add a spin prefix and generate SCRF=Check in its internal
+// frequency route. Compare the model, not the entire generated keyword string.
+fn frequency_route(first: &[String], next: &str, scf: &str) -> Result<(), String> {
+    let words = route_words(next)?;
+    let invalid = "内部频率段的方法、基组或计算条件与原任务不一致";
+    let level = |words: &[String]| {
+        let mut levels = words.iter().filter(|w| method(w));
+        let (m, b) = levels.next()?.split_once('/')?;
+        levels
+            .next()
+            .is_none()
+            .then(|| (m.to_owned(), b.to_owned()))
+    };
+    let (m, b) = level(first).ok_or(invalid)?;
+    let (next_m, next_b) = level(&words).ok_or(invalid)?;
+    let same_method = |name: &str| {
+        name == m
+            || ["r", "u", "ro"]
+                .iter()
+                .any(|prefix| name.strip_prefix(prefix) == Some(m.as_str()))
+    };
+    let label = scf.to_ascii_lowercase();
+    if !same_method(&next_m)
+        || b != next_b
+        || (same_method(&label) && next_m != m && next_m != label)
+        || !words
+            .iter()
+            .any(|w| matches!(w.split(['(', '=']).next(), Some("freq" | "frequency")))
+        || !words
+            .iter()
+            .any(|w| matches!(w.as_str(), "geom=allcheck" | "geometry=allcheck"))
+    {
+        return Err(invalid.into());
+    }
+    for w in &words {
+        match w.split(['=', '(']).next().unwrap() {
+            "scrf" if w == "scrf=check" => {}
+            "empiricaldispersion" | "scrf" if !first.contains(w) => return Err(invalid.into()),
+            "opt" | "optimization" | "sp" | "irc" | "stable" => return Err(invalid.into()),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+// This verdict is separate from the OS exit code. A normally terminated run
+// can satisfy an ordering edge while being unsuitable as a scientific source.
+pub(crate) fn review_log(
+    dir: &Path,
+    exe: &Path,
+    input: &str,
+    log: impl Read,
+    mode: CheckpointMode,
+    parent: Option<&Identity>,
+    stopped: bool,
+) -> Result<(Identity, String), String> {
+    let id = identity(input, parent, mode)?;
+    let body = link0(input)?.body.replace("\r\n", "\n");
+    let route = section(&mut body.as_str(), "计算关键词")?.replace('\n', " ");
+    let words = route_words(&route)?;
+    let has = |key: &str| {
+        words
+            .iter()
+            .any(|w| w.split(['=', '(']).next() == Some(key))
+    };
+    let opt = has("opt") || has("optimization");
+    let canonical = |s: &str| {
+        s.split_ascii_whitespace()
+            .collect::<String>()
+            .to_ascii_lowercase()
+    };
+    let checkpoint = format!("%chk={}", dir.join("state.chk").display()).to_ascii_lowercase();
+    let (mut matched_path, mut matched_route, mut state) = (false, false, false);
+    let mut scf: Option<(String, f64)> = None;
+    let (mut completed, mut step, mut stable, mut normal) = (false, false, false, false);
+    let (mut count, mut imaginary) = (0usize, 0usize);
+    let mut geometry = None;
+    let mut optimized: Option<(Orientation, (String, f64))> = None;
+    let mut lines = LogLines::new(log);
+    while let Some(mut raw) = lines.next()? {
+        // Windows G16 may echo the installation's Link 1 executable between
+        // the optimized job and its internal frequency step. Consume this
+        // pair together: a standalone Enter line must never reopen a log.
+        if normal && raw.trim_start().starts_with("(Enter ") {
+            let launch = format!("(Enter {})", exe.with_file_name("l1.exe").display());
+            if raw.trim().eq_ignore_ascii_case(&launch) {
+                loop {
+                    raw = lines.next()?.ok_or("优化结束后的内部频率段不完整")?;
+                    if !raw.trim().is_empty() {
+                        break;
+                    }
+                }
+            }
+        }
+        let line = raw.trim();
+        if line.starts_with("Link1:") {
+            let expected = "Link1: Proceeding to internal job step number 2";
+            if optimized.is_some()
+                || !opt
+                || !id.frequencies
+                || !completed
+                || stopped
+                || !normal
+                || !matched_route
+                || !matched_path
+                || !state
+                || count != 0
+                || !line
+                    .strip_suffix('.')
+                    .unwrap_or(line)
+                    .split_ascii_whitespace()
+                    .eq(expected.split_ascii_whitespace())
+            {
+                return Err("无法核对多段日志与任务的对应关系".into());
+            }
+            optimized = Some((
+                geometry.take().ok_or("缺少优化末态坐标")?,
+                scf.take().ok_or("缺少优化末态电子能")?,
+            ));
+            // The second segment needs its own route, electronic state, energy,
+            // geometry and termination marker. Never reuse missing fields.
+            matched_route = false;
+            state = false;
+            normal = false;
+            continue;
+        }
+        if (normal && !line.is_empty())
+            || (line.starts_with("Entering Gaussian System")
+                && (matched_route || optimized.is_some()))
+        {
+            return Err("日志含无法匹配的新作业或额外计算段".into());
+        }
+        if line.starts_with('%') && line.to_ascii_lowercase().starts_with("%chk=") {
+            let mut path = line.to_ascii_lowercase();
+            while path.len() < checkpoint.len() && checkpoint.starts_with(&path) {
+                path.push_str(
+                    &lines
+                        .next()?
+                        .ok_or("日志检查点路径不完整")?
+                        .trim()
+                        .to_ascii_lowercase(),
+                );
+            }
+            if path != checkpoint {
+                return Err("日志引用的检查点不属于本作业".into());
+            }
+            matched_path = true;
+        } else if line.starts_with('#') && !line.starts_with("##") && !line.starts_with("# OF") {
+            if let Some((_, (method, _))) = &optimized {
+                if matched_route {
+                    return Err("内部频率段存在多份计算关键词".into());
+                }
+                let mut echoed = raw.trim_start().to_owned();
+                while let Some(extra) = lines.next_if(|line| {
+                    !line.trim().is_empty() && !line.trim_start().starts_with("----")
+                })? {
+                    echoed.push_str(extra.strip_prefix(' ').unwrap_or(extra));
+                    if echoed.len() > 16384 {
+                        return Err("内部频率段关键词未正常结束".into());
+                    }
+                }
+                frequency_route(&words, &echoed, method)?;
+                matched_route = true;
+                continue;
+            }
+            let mut echoed = canonical(line);
+            let wanted = canonical(&route);
+            while echoed.len() < wanted.len() && wanted.starts_with(&echoed) {
+                echoed.push_str(&canonical(lines.next()?.ok_or("日志关键词不完整")?));
+            }
+            if matched_route || echoed != wanted {
+                return Err("日志方法或任务关键词与原始输入不符".into());
+            }
+            matched_route = true;
+        } else if line.starts_with("Charge") && line.contains("Multiplicity") {
+            let value = canonical(line);
+            if value != format!("charge={}multiplicity={}", id.charge, id.spin) {
+                return Err("日志电荷或多重度与任务不符".into());
+            }
+            state = true;
+        } else if let Some(rest) = line.strip_prefix("NAtoms=") {
+            if rest
+                .split_ascii_whitespace()
+                .next()
+                .and_then(|s| s.parse::<usize>().ok())
+                != Some(id.atoms.len())
+            {
+                return Err("日志原子数与任务不符".into());
+            }
+        } else if matches!(line, "Standard orientation:" | "Input orientation:") {
+            geometry = Some(orientation(&mut lines, &id.atoms)?);
+        } else if line.starts_with("SCF Done:") {
+            let (label, value) = line.split_once('=').ok_or("电子能记录无效")?;
+            let method = label
+                .trim_start_matches("SCF Done:")
+                .trim()
+                .strip_prefix("E(")
+                .and_then(|s| s.strip_suffix(')'))
+                .ok_or("电子能记录缺少方法")?;
+            let energy = value
+                .split_ascii_whitespace()
+                .next()
+                .and_then(numeric)
+                .ok_or("日志电子能缺失")?;
+            if count > 0 {
+                return Err("日志电子能缺失或末态不明确".into());
+            }
+            scf = Some((method.to_owned(), energy));
+            if optimized.is_none() {
+                completed = false;
+            }
+            stable = false;
+        } else if line.starts_with("Optimization completed") {
+            completed = scf.is_some();
+        } else if line.starts_with("Step number") {
+            step |= line
+                .split_ascii_whitespace()
+                .nth(2)
+                .and_then(|n| n.parse::<usize>().ok())
+                .is_some_and(|n| n >= 2);
+        } else if line.starts_with("Optimization stopped")
+            || line.contains("Number of steps exceeded")
+            || line.starts_with("Convergence failure")
+            || line.starts_with("SCF has not converged")
+        {
+            return Err("上游优化或电子结构未收敛，请从末态新建草稿".into());
+        } else if line.starts_with("The wavefunction is stable")
+            || line.starts_with("The wavefunction is already stable")
+        {
+            stable = true;
+        } else if let Some(rest) = line.strip_prefix("Frequencies") {
+            let mut tokens = rest.split_ascii_whitespace();
+            let Some("--" | "---") = tokens.next() else {
+                continue;
+            };
+            if opt && !completed {
+                return Err("频率并非来自收敛后的结构".into());
+            }
+            if !state
+                || geometry.is_none()
+                || scf.is_none()
+                || !matched_route
+                || tokens.clone().next().is_none()
+            {
+                return Err("频率表缺少对应的电子态、能量或完整结构".into());
+            }
+            for value in tokens {
+                let frequency = numeric(value).ok_or("频率表存在无效数值")?;
+                count += 1;
+                imaginary += usize::from(frequency < 0.);
+            }
+        } else if line.starts_with("Normal termination of Gaussian") {
+            normal = true;
+        } else if line.starts_with("Error termination") && !stopped {
+            return Err("日志包含异常终止记录".into());
+        }
+    }
+    if !matched_route || !matched_path || !state || scf.is_none() || geometry.is_none() {
+        return Err("日志缺少与本作业匹配的方法、检查点、电子态或完整结构".into());
+    }
+    let geometry = geometry.unwrap();
+    if let Some((prior, (label, energy))) = optimized {
+        let (method, final_energy) = scf.unwrap();
+        // Cartesian tables print six decimal places; allow last-digit rounding.
+        if !label.eq_ignore_ascii_case(&method)
+            || (energy - final_energy).abs() > 1e-8
+            || prior
+                .positions
+                .iter()
+                .flatten()
+                .zip(geometry.positions.iter().flatten())
+                .any(|(a, b)| (a - b).abs() > 2e-6)
+        {
+            return Err("内部频率段的结构、电子态或电子能与优化末态不符".into());
+        }
+    }
+    let digest = format!("{:x}", lines.digest.finalize());
+    if stopped {
+        if normal || completed || !step || !opt || count != 0 || mode != CheckpointMode::None {
+            return Err("缺少可核对的未完成优化迭代，请从末态新建草稿".into());
+        }
+        restart_deck(input)?;
+        return Ok((id, digest));
+    }
+    if !lines.finished
+        || (opt && !completed)
+        || (has("stable") && !stable)
+        || has("irc")
+        || has("ircmax")
+    {
+        return Err("末态收敛或稳定性无法确认，请复核原始日志".into());
+    }
+    if id.frequencies || id.transition || count > 0 {
+        let expected = (3 * id.atoms.len()).saturating_sub(if geometry.linear { 5 } else { 6 });
+        if !id.frequencies || count != expected || count == 0 {
+            return Err("缺少完整的末态频率，无法确认驻点类型".into());
+        }
+        if imaginary != usize::from(id.transition) {
+            return Err("极小值应无虚频，过渡态应恰有一个虚频，请复核结构".into());
+        }
+    }
+    Ok((id, digest))
 }
 
 fn error(e: io::Error) -> String {
@@ -1110,7 +1752,7 @@ fn check_space(dir: &Path, text: &str, seed_bytes: u64) -> Result<(), String> {
         ))?;
     }
     if available.saturating_sub(seed_bytes) < (1 << 30) + text.len() as u64 {
-        return Err("作业盘扣除输入和检查点后至少需 1 GiB 可用空间".into());
+        return Err("作业盘扣除输入和检查点后至少需 1024 MB 可用空间".into());
     }
     Ok(())
 }
@@ -1119,7 +1761,7 @@ fn checked(
     exe: &Path,
     dir: &Path,
     input: &str,
-    has_seed: bool,
+    mode: CheckpointMode,
     enqueue: bool,
 ) -> Result<String, String> {
     local(exe)?;
@@ -1144,16 +1786,21 @@ fn checked(
     } else {
         memory.ullAvailPhys
     };
-    prepare(dir, input, has_seed, n, capacity)
+    prepare(dir, input, mode, n, capacity)
 }
 
 #[cfg(test)]
-fn preflight(exe: &Path, dir: &Path, input: &str, has_seed: bool) -> Result<(), String> {
-    check_space(dir, &checked(exe, dir, input, has_seed, false)?, 0)
+fn preflight(exe: &Path, dir: &Path, input: &str, mode: CheckpointMode) -> Result<(), String> {
+    check_space(dir, &checked(exe, dir, input, mode, false)?, 0)
 }
 
-pub fn validate_request(exe: &Path, dir: &Path, input: &str, has_seed: bool) -> Result<(), String> {
-    check_space(dir, &checked(exe, dir, input, has_seed, true)?, 0)
+pub fn validate_request(
+    exe: &Path,
+    dir: &Path,
+    input: &str,
+    mode: CheckpointMode,
+) -> Result<(), String> {
+    check_space(dir, &checked(exe, dir, input, mode, true)?, 0)
 }
 
 fn environment(install: &Path, scratch: &Path) -> Vec<u16> {
@@ -1341,7 +1988,7 @@ static STAGING_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 fn stage(
     dir: &Path,
     text: &str,
-    source: Option<(File, u64, &str)>,
+    source: Option<(File, u64, &str, CheckpointMode)>,
     cancel: &dyn Fn() -> bool,
 ) -> Result<(), String> {
     let _guard = loop {
@@ -1378,7 +2025,7 @@ fn stage(
     }
     check_space(dir, text, source.as_ref().map_or(0, |s| s.1))?;
     fs::create_dir(dir.join("scratch")).map_err(error)?;
-    if let Some((mut src, expected, digest)) = source {
+    if let Some((mut src, expected, digest, mode)) = source {
         // Hash the bytes copied from the open handle, never a second lookup
         // by pathname. Publish a usable seed only after matching the job record.
         let mut dst = tempfile::NamedTempFile::new_in(dir).map_err(error)?;
@@ -1412,7 +2059,12 @@ fn stage(
                 "上游检查点内容已变化，已阻止续算。请核对原作业或选择新的检查点来源".into(),
             );
         }
-        dst.persist_noclobber(dir.join("seed.chk"))
+        let target = match mode {
+            CheckpointMode::Inherit => "seed.chk",
+            CheckpointMode::Restart => "state.chk",
+            CheckpointMode::None => return Err("独立计算不应指定检查点".into()),
+        };
+        dst.persist_noclobber(dir.join(target))
             .map_err(|e| error(e.error))?;
     }
     File::create_new(dir.join("input.gjf"))
@@ -1424,25 +2076,30 @@ pub fn run(
     exe: &Path,
     dir: &Path,
     input: &str,
-    seed: Option<(&Path, &str)>,
+    seed: Option<(&Path, &str, CheckpointMode)>,
     started: impl FnOnce(u32) -> Result<(), String>,
     cancel: impl Fn() -> bool,
 ) -> Result<(), String> {
     if cancel() {
         return Err("已取消".into());
     }
-    let source = if let Some((path, digest)) = seed {
+    let source = if let Some((path, digest, mode)) = seed {
         local(path)?;
-        let file = File::open(path).map_err(error)?;
+        let file = File::options()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(path)
+            .map_err(error)?;
         let meta = file.metadata().map_err(error)?;
         if !meta.is_file() || meta.len() == 0 {
             return Err("上游检查点为空或无效".into());
         }
-        Some((file, meta.len(), digest))
+        Some((file, meta.len(), digest, mode))
     } else {
         None
     };
-    let text = checked(exe, dir, input, source.is_some(), false)?;
+    let mode = source.as_ref().map_or(CheckpointMode::None, |s| s.3);
+    let text = checked(exe, dir, input, mode, false)?;
     stage(dir, &text, source, &cancel)?;
     if cancel() {
         return Err("已取消".into());
@@ -1531,7 +2188,12 @@ mod tests {
     use super::*;
     const WATER: &str = "#p HF/STO-3G SP\n\nwater\n\n0 1\nO 0 0 0\nH 0 0 1\nH 1 0 0\n\n";
     fn submitted(input: &str, seed: bool) -> Result<String, String> {
-        prepare(Path::new(r"D:\jobs\job-test"), input, seed, 4, 1 << 30)
+        let mode = if seed {
+            CheckpointMode::Inherit
+        } else {
+            CheckpointMode::None
+        };
+        prepare(Path::new(r"D:\jobs\job-test"), input, mode, 4, 1 << 30)
     }
 
     #[test]
@@ -1943,6 +2605,162 @@ mod tests {
     }
 
     #[test]
+    fn log_review_rejects_unreadable_or_overlong_data_after_a_normal_marker() {
+        struct Broken;
+        impl Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::other("read failed"))
+            }
+        }
+
+        let dir = Path::new(r"D:\jobs\job-test");
+        let log = format!(
+            " %chk={}\n #p HF/STO-3G SP\n Charge = 0 Multiplicity = 1\n\
+             Standard orientation:\n ----\n Coordinates (Angstroms)\n X Y Z\n ----\n\
+             1 8 0 0 0 0\n 2 1 0 0 0 1\n 3 1 0 1 0 0\n ----\n\
+             SCF Done: E(RHF) = -74.0 A.U.\n Normal termination of Gaussian 16\r\n",
+            dir.join("state.chk").display()
+        );
+        let review = |tail: &mut dyn Read| {
+            review_log(
+                dir,
+                Path::new(r"D:\G16W\g16.exe"),
+                WATER,
+                log.as_bytes().chain(tail),
+                CheckpointMode::None,
+                None,
+                false,
+            )
+        };
+        assert!(review(&mut io::repeat(b' ').take(MAX_LOG_LINE)).is_ok());
+        let issue = review(&mut io::repeat(b' ').take(MAX_LOG_LINE + 1))
+            .err()
+            .unwrap();
+        assert!(issue.contains("单行"), "{issue}");
+        let issue = review(&mut b"\xff\n".as_slice()).err().unwrap();
+        assert!(issue.contains("UTF-8"), "{issue}");
+        assert!(review(&mut Broken).err().unwrap().contains("read failed"));
+    }
+
+    #[test]
+    fn generated_opt_freq_requires_same_model_and_end_point_in_both_sections() {
+        let dir = Path::new(r"D:\jobs\job-test");
+        let input = WATER.replace(" SP", " Opt Freq");
+        let geometry=" Charge = 0 Multiplicity = 1\n Standard orientation:\n ----\n Center Atomic Atomic Coordinates (Angstroms)\n Number Number Type X Y Z\n ----\n 1 8 0 0 0 0\n 2 1 0 0 0 1\n 3 1 0 1 0 0\n ----\n SCF Done: E(RHF) = -74.050000 A.U.";
+        let normal = " Normal termination of Gaussian 16 at test";
+        let first=format!(" %chk={}\n #p HF/STO-3G Opt Freq\n ----\n{geometry}\n Optimization completed.\n{normal}\n",
+            dir.join("state.chk").display());
+        let link = " Link1:  Proceeding to internal job step number  2.";
+        let second = format!(
+            "{link}\n #N Geom=AllCheck Guess=TCheck SCRF=Check GenChk RHF/STO-3G Freq\n ----\n{geometry}\n Frequencies -- 200 500 3000\n{normal}\n");
+        let verdict = |next: &str| {
+            review_log(
+                dir,
+                Path::new(r"D:\G16W\g16.exe"),
+                &input,
+                format!("{first}{next}").as_bytes(),
+                CheckpointMode::None,
+                None,
+                false,
+            )
+        };
+        assert!(verdict(&second).is_ok());
+        let enter = r" (Enter D:\G16W\l1.exe)";
+        let windows = |next: &str| format!("{enter}\n{next}").replace('\n', "\r\n");
+        let wrapped = windows(&second.replace(" GenChk RHF", " GenChk \n RHF"));
+        let (_, digest) = verdict(&wrapped).unwrap();
+        assert_eq!(
+            digest,
+            format!("{:x}", Sha256::digest(format!("{first}{wrapped}")))
+        );
+        assert!(verdict(&windows(&second)).is_ok());
+        assert!(verdict(&windows(&second).replace("G16W\\l1", "g16w\\L1")).is_ok());
+        for invalid in [
+            windows(""),
+            windows(&format!("{enter}\n{second}")),
+            windows(&format!(" Entering Gaussian System\n{second}")),
+            windows(&format!(" extra\n{second}")),
+            windows(&second).replace("G16W", "OTHER"),
+            windows(&second).replace("l1.exe", "l101.exe"),
+            windows(&second).replace("l1.exe", "l1.exe.bak"),
+            windows(&second).replace("number  2.", "number  3. 2."),
+            format!("{second}{enter}\n"),
+        ] {
+            assert!(verdict(&invalid).is_err(), "{invalid}");
+        }
+        assert!(verdict(&second.replace(" GenChk RHF", " GenChk \n RHF")).is_ok());
+        assert!(verdict(&second.replace("RHF/STO-3G", "HF/STO-3G")).is_ok());
+        for wrong in [
+            second.replace("RHF/STO-3G", "B3LYP/STO-3G"),
+            second.replace("RHF/STO-3G", "UHF/STO-3G"),
+            second.replace("STO-3G", "6-31G"),
+            second.replace("Geom=AllCheck", "Geom=Check"),
+            second.replace(" Freq\n", " SP\n"),
+            second.replace("Guess=TCheck", "Guess=TCheck SCRF=Water"),
+            second.replace("SCF Done: E(RHF)", "SCF Done: E(UHF)"),
+            second.replace("-74.050000", "-74.150000"),
+            second.replace("3 1 0 1 0 0", "3 1 0 1.5 0 0"),
+            second.replace("Multiplicity = 1", "Multiplicity = 3"),
+            second.replace(geometry, ""),
+            second.replace(link, " Entering Gaussian System"),
+            second.replace("number  2.", "number  3."),
+            format!("{second}{second}"),
+        ] {
+            assert!(verdict(&wrong).is_err(), "{wrong}");
+            assert!(verdict(&windows(&wrong)).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn restart_only_uses_private_checkpoint_copy_and_strictly_reviewed_deck() {
+        let tmp = crate::native_jobs::test_workdir();
+        let parent = tmp.path().join("original.chk");
+        let original = b"sealed checkpoint";
+        fs::write(&parent, original).unwrap();
+        let digest = format!("{:x}", Sha256::digest(original));
+        let opt = WATER.replace(" SP", " Opt NoSymm");
+        let (level, preview) = restart_deck(&opt).unwrap();
+        assert_eq!(level, "hf/sto-3g");
+        assert!(preview.ends_with("#p hf/sto-3g Opt=Restart nosymm\n\n"));
+        assert!(submitted(&preview, true).is_err());
+        assert!(submitted(&WATER.replace(" SP", " Opt=(Restart)"), true).is_err());
+        for route in [
+            "SP",
+            "Opt Freq",
+            "Opt=TS",
+            "IRC=CalcFC",
+            "Opt=(Tight)",
+            "Stable=Opt",
+        ] {
+            assert!(restart_deck(&WATER.replace(" SP", &format!(" {route}"))).is_err());
+        }
+        let dir = tmp.path().join("restart");
+        fs::create_dir(&dir).unwrap();
+        let text = execution_copy(&dir, &preview, CheckpointMode::Restart).unwrap();
+        assert!(!text.contains("%oldchk"));
+        assert!(text.contains(&format!("%chk={}", dir.join("state.chk").display())));
+        let copy = |expected: &str| {
+            stage(
+                &dir,
+                &text,
+                Some((
+                    File::open(&parent).unwrap(),
+                    original.len() as u64,
+                    expected,
+                    CheckpointMode::Restart,
+                )),
+                &|| false,
+            )
+        };
+        copy(&digest).unwrap();
+        assert_eq!(fs::read(dir.join("state.chk")).unwrap(), original);
+        assert!(!dir.join("seed.chk").exists());
+        fs::write(dir.join("state.chk"), b"new state").unwrap();
+        assert_eq!(fs::read(&parent).unwrap(), original);
+        assert!(copy(&digest).is_err());
+    }
+
+    #[test]
     fn staging_does_not_modify_source_or_overwrite_a_run() {
         let tmp = crate::native_jobs::test_workdir();
         let dir = tmp.path().join("job-123");
@@ -1951,7 +2769,7 @@ mod tests {
         fs::write(&exe, b"fixture only").unwrap();
         let parent = tmp.path().join("parent.chk");
         fs::write(&parent, b"parent").unwrap();
-        preflight(&exe, &dir, WATER, false).unwrap();
+        preflight(&exe, &dir, WATER, CheckpointMode::None).unwrap();
         assert!(!dir.join("input.gjf").exists());
         let paused = run(
             &exe,
@@ -1962,12 +2780,17 @@ mod tests {
             || true,
         );
         assert_eq!(paused.unwrap_err(), "已取消");
-        let deck = prepare(&dir, WATER, true, 4, 1 << 30).unwrap();
+        let deck = prepare(&dir, WATER, CheckpointMode::Inherit, 4, 1 << 30).unwrap();
         let digest = format!("{:x}", Sha256::digest(b"parent"));
         stage(
             &dir,
             &deck,
-            Some((File::open(&parent).unwrap(), 6, &digest)),
+            Some((
+                File::open(&parent).unwrap(),
+                6,
+                &digest,
+                CheckpointMode::Inherit,
+            )),
             &|| false,
         )
         .unwrap();
@@ -1985,7 +2808,14 @@ mod tests {
         let parent = dir.join("parent.chk");
         fs::write(&parent, b"parent").unwrap();
         let digest = format!("{:x}", Sha256::digest(b"parent"));
-        let source = |size| Some((File::open(&parent).unwrap(), size, digest.as_str()));
+        let source = |size| {
+            Some((
+                File::open(&parent).unwrap(),
+                size,
+                digest.as_str(),
+                CheckpointMode::Inherit,
+            ))
+        };
         let err = stage(dir, WATER, source(u64::MAX), &|| false).unwrap_err();
         assert!(err.contains("可用空间"), "{err}");
         assert_eq!(
@@ -2015,6 +2845,7 @@ mod tests {
             File::open(&parent).unwrap(),
             replaced.len() as u64,
             digest.as_str(),
+            CheckpointMode::Inherit,
         );
         let error = stage(&dir, WATER, Some(source), &|| false).unwrap_err();
         assert!(error.contains("检查点内容"));

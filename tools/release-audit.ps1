@@ -23,9 +23,12 @@ interaction-view.css interaction-view.mjs jobs.css jobs.mjs layer-tool.mjs
 library-preview.mjs library.css library.mjs mark.svg methods.css methods.mjs molecule.mjs
 panels.css panels.mjs path-analysis.mjs path-view.css path-view.mjs periodic.css periodic.mjs
 property-tools.mjs research-molecule.mjs research.css research.mjs resources.mjs
-results-view.mjs results.css results.mjs rigid-scan.mjs section-checks.mjs
+results-view.mjs results-worker.mjs results.css results.mjs rigid-scan.mjs section-checks.mjs
 selection.css selection.mjs special-dialog.css special-dialog.mjs spin-view.css
 spin-view.mjs style.css thermo-view.mjs visual.mjs welcome.css
+batch-steps.css batch-steps.mjs figure.css figure.mjs gpu-scene.mjs gpu-view.mjs
+grid-worker.mjs handles.css handles.mjs overlay-fit.mjs overlay.css overlay.mjs navigation.mjs navigation-feedback.mjs
+site-map.mjs structure-check.mjs studio.css studio.mjs workspace-project.mjs workbench.css
 '@ -split '\s+'
     $found = foreach ($entry in @((Get-Item -LiteralPath $ui -Force)) + @(Get-ChildItem -LiteralPath $ui -Recurse -Force)) {
         if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) {

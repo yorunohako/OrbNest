@@ -65,7 +65,7 @@ fn number(v: &str) -> Result<f64> {
 
 fn parse_cube(data: &str) -> Result<Grid> {
     if data.len() as u64 > MAX_CUBE {
-        return Err("Cube 文件超过 64 MiB".into());
+        return Err("Cube 文件超过 64 MB".into());
     }
     let mut lines = data.lines().skip(2);
     let mut row = |len: usize, optional: bool| -> Result<Vec<&str>> {
@@ -241,7 +241,7 @@ fn open_file(path: &Path, max: u64) -> Result<File> {
         || meta.len() == 0
         || meta.len() > max
     {
-        return Err(format!("请选择非空的本地普通文件，上限 {} MiB", max / MIB));
+        return Err(format!("请选择非空的本地普通文件，上限 {} MB", max / MIB));
     }
     Ok(f)
 }
@@ -251,7 +251,7 @@ fn read_cube(file: File) -> Result<Grid> {
         .read_to_end(&mut data)
         .map_err(io_error)?;
     if data.len() as u64 > MAX_CUBE {
-        return Err("Cube 文件超过 64 MiB".into());
+        return Err("Cube 文件超过 64 MB".into());
     }
     let mut lines = data.splitn(3, |&b| b == b'\n');
     lines.next();
@@ -366,7 +366,7 @@ fn space(dir: &Path, bytes: u64) -> Result<()> {
         return Err(io_error(io::Error::last_os_error()));
     }
     if available < bytes + 512 * MIB {
-        return Err("网格临时盘空间不足，扣除转换文件后需预留 512 MiB".into());
+        return Err("网格临时盘空间不足，扣除转换文件后需预留 512 MB".into());
     }
     Ok(())
 }
@@ -422,7 +422,7 @@ impl Work<'_> {
                 break "生成网格超时（120 秒），请选用较小的体系".to_string();
             }
             if fs::metadata(&output_path).is_ok_and(|m| m.len() > limit) {
-                break format!("{tool} 输出超过 {} MiB", limit / MIB);
+                break format!("{tool} 输出超过 {} MB", limit / MIB);
             }
             if fs::metadata(&console_name).is_ok_and(|m| m.len() > MIB) {
                 break format!("{tool} 控制台输出过多，转换已停止");

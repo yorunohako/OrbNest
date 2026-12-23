@@ -49,6 +49,7 @@
 .results-page button.r-primary:hover:not(:disabled) { background: #43464b; }
 .results-page :focus-visible { outline: 2px solid #467169; outline-offset: -2px; }
 .results-page .r-message:empty { display: none; }
+.results-page[aria-busy=true] :is(.r-summary, .r-thermo) { visibility: hidden; }
 .results-page :is(.r-warning, .r-message) { font-size: 13px; color: #954927; overflow-wrap: anywhere; }
 .results-page .r-hint { color: var(--r-muted); font-size: 13px; }
 .results-page :is(.r-list, .r-empty, .r-review, .r-evidence, .r-summary) {
@@ -88,7 +89,27 @@
 }
 .results-page :is(th, td) { padding: 8px 11px; border-bottom: 1px solid #ededeb; }
 .results-page th { position: sticky; top: 0; font-weight: 500; color: var(--r-muted); background: #fafaf8; }
-.results-page :is(th:nth-last-child(-n + 2), .r-energy) { text-align: right; }
+.results-page :is(th:nth-last-child(-n + 3), .r-energy) { text-align: right; }
+.results-page .r-list .r-remove-cell {
+  position: sticky;
+  right: 0;
+  width: 48px;
+  padding-inline: 8px;
+  text-align: center;
+  box-shadow: -1px 0 var(--r-line);
+}
+.results-page .r-list th.r-remove-cell { z-index: 2; }
+.results-page .r-list td.r-remove-cell { padding-block: 3px; background: inherit; }
+.results-page .r-list tbody tr:not([aria-selected=true]):not(:hover) { background: white; }
+.results-page .r-list button.r-remove {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  color: var(--r-muted);
+  background: transparent;
+}
+.results-page .r-list button.r-remove:is(:hover,:focus-visible) { background: #b9383010; color: #ac352c; }
 .results-page tbody tr { cursor: pointer; scroll-margin-top: 38px; }
 .results-page tbody tr:hover { background: #f6f6f4; }
 .results-page tbody tr[aria-selected=true] { background: #eeefec; }
@@ -177,8 +198,19 @@
 .results-page .r-thermo td:nth-child(2) { max-width: none; overflow: visible; }
 .results-page .r-thermo .r-note { white-space: normal; overflow-wrap: anywhere; min-width: 150px; color: var(--r-muted); }
 .results-page .r-record-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-.results-page .r-copy p { margin-top: 8px; overflow-wrap: anywhere; }
-.results-page .r-copy { padding: 22px; width: min(440px,90vw); color: var(--r-ink); }
+.results-page dialog p { margin-top: 8px; overflow-wrap: anywhere; }
+.results-page dialog { padding: 22px; width: min(440px,90vw); color: var(--r-ink); }
+.results-page .r-delete-dialog .r-subject {
+  margin-block: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--r-line);
+  border-radius: 11px;
+  background: #f3f3f1;
+  overflow-wrap: anywhere;
+}
+.results-page .r-subject .r-path { margin-top: 3px; font-size: 12px; }
+.results-page button.r-destructive { color: white; background: #bf382f; border-color: #b32e25; }
+.results-page button.r-destructive:hover:not(:disabled) { background: #a82d25; }
 @container (max-width: 830px) {
   .results-page .r-summary { grid-template-columns: max-content 1fr; gap: 5px 10px; padding: 8px 12px; }
   .results-page .r-summary > .r-hint { grid-column: 1 / -1; }

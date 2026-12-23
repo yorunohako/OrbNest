@@ -150,13 +150,29 @@ test('提问保留位点名称与独立稳定性草稿中的资源覆盖', () =>
   assert.doesNotMatch(question, /private/)
 })
 
+test('提问中的去氢位点使用母体原子编号，母体缺失时不重新编号', () => {
+  const o = 'O_123456abcdef', h = 'H_abcdef123456'
+  const water = {
+    atoms: [{ id:o, element:'O', x:0, y:0, z:0 }, { id:h, element:'H', x:0, y:0, z:0.96 },
+      { id:'H3', element:'H', x:0.93, y:0, z:-0.24 }],
+    bonds: [{ a:o, b:h, order:1 }, { a:o, b:'H3', order:1 }],
+  }
+  const active = addBranches(createProject('合成水分子', water), [{ o, h }])
+  const branch = active.steps[1]
+  const question = buildQuestion(active)
+  assert.match(question, /母体位点 · O1–H2，移除 H2/)
+  assert.doesNotMatch(question, /123456abcdef|abcdef123456/)
+  assert.ok(buildQuestion({ ...active, steps: [branch] }).includes(o + '–' + h))
+})
+
 // node tests/panels.test.mjs --browser 在无窗口 Edge 中单独复核交互。网络请求全部截获。
 if (process.argv.includes('--browser')) test('300 px 面板在真实浏览器中联动、回写、阻断和恢复', async t => {
   const { chromium } = await import('playwright')
   const { readFile } = await import('node:fs/promises')
-  const browser = await chromium.launch({ channel:'msedge', executablePath:process.env.EDGE_PATH, headless: true })
+  const browser = await chromium.launch({ channel:'msedge', executablePath:process.env.EDGE_PATH, headless: true,
+    args:['--disable-background-networking'] })
   t.after(() => browser.close())
-  const page = await browser.newPage({ viewport: { width: 300, height: 620 } })
+  const page = await browser.newPage({ viewport: { width: 300, height: 620 }, offline:true, serviceWorkers:'block' })
   const issues = []
   page.on('pageerror', e => issues.push(e.message))
   page.setDefaultTimeout(3000)
@@ -173,23 +189,123 @@ if (process.argv.includes('--browser')) test('300 px 面板在真实浏览器中
   await page.goto('http://localhost/')
   const $ = selector => page.locator(selector)
   await page.evaluate(async project => {
-    const { renderPanel } = await import('./panels.mjs')
+    const { renderPanel, checkPending, hasPending } = await import('./panels.mjs')
     const { editStep } = await import('./flow.mjs')
+    const panel = document.querySelector('section')
+    const notify = message => { window.notice = message }
+    window.check = () => checkPending(panel, notify)
     window.load = changes => {
       window.state = { ...project.steps[0], ...changes }
+      window.pending = false
       const active = () => ({ ...project, activeId: state.id, steps: [state] })
-      renderPanel(document.querySelector('section'), active(), {
+      renderPanel(panel, active(), {
         onPatch(patch) {
+          if (window.rejectEdit) throw new Error('测试拒绝写入')
           window.state = editStep(active(), { type: 'update', id: state.id, patch }).steps[0]
         },
+        onPending() { window.pending = hasPending(panel) },
         onExport(name, text) { window.output = { name, text } },
         getSelection() { return ['H5', 'H8'] },
         onVisualCopy(step) { window.copyStep = step },
-        notify(message) { window.notice = message },
+        notify,
       })
     }
     load({})
   }, project)
+  const method = $('[name=method]')
+  const charge = $('[name=charge]')
+  const reset = page.getByRole('button', { name: '恢复已写入值' })
+  const check = () => page.evaluate(() => check())
+  const typed = 'B3LYP/6-31G(d)'
+  for (const source of [{ raw }, {}]) {
+    await page.evaluate(data => load(data), source)
+    await method.focus()
+    await method.press('Control+a')
+    await method.pressSequentially(typed)
+    await method.blur()
+    assert.equal(await method.inputValue(), typed, '失焦不能悄悄用方法前缀替换整段输入')
+    assert.equal(await method.getAttribute('aria-invalid'), 'true')
+    assert.equal(await page.evaluate(() => pending), true)
+    assert.match(await $('.param-error').textContent(), /未写入.*方法.*基组/)
+    assert.equal(await $('.export-input').isDisabled(), true)
+    assert.equal(await $('.export-stable').isDisabled(), true)
+    assert.equal(await check(), false)
+    assert.equal(await page.evaluate(() => document.activeElement.name), 'method')
+    assert.match(await page.evaluate(() => notice), /方法.*基组/)
+    await $('[data-mode=raw]').click()
+    assert.equal(await method.isVisible(), true)
+    await method.fill('B3LYP')
+    assert.equal(await check(), true, '改回相同的已写入值也要解除阻止')
+    assert.equal(await page.evaluate(() => pending), false)
+    assert.equal(await $('.export-input').isEnabled(), true)
+    assert.match(await $('[name=raw]').inputValue(), /B3LYP\/STO-3G/)
+    await charge.fill('')
+    await charge.pressSequentially('1.5')
+    await charge.blur()
+    assert.equal(await charge.inputValue(), '1.5')
+    assert.equal(await check(), false)
+    assert.match(await $('.param-error').textContent(), /电荷.*整数/)
+    await reset.click()
+    assert.equal(await charge.inputValue(), String(await page.evaluate(() => state.settings.charge)))
+    assert.equal(await check(), true)
+    await charge.fill('-')
+    await charge.blur()
+    assert.equal(await check(), false)
+    assert.equal(await charge.inputValue(), '-')
+    await charge.fill('-2')
+    assert.equal(await check(), true)
+    assert.equal(await page.evaluate(() => state.settings.charge), -2)
+    for (const [name, value] of [['multiplicity','0'], ['memMB','9007199254740993'], ['cores','2e']]) {
+      const input = $('[name=' + name + ']')
+      await input.fill(value)
+      await input.blur()
+      assert.equal(await input.inputValue(), value)
+      assert.equal(await check(), false)
+      await reset.click()
+      assert.equal(await check(), true)
+    }
+  }
+  await page.evaluate(() => load({}))
+  await $('[data-mode=advanced]').click()
+  const stableInput = $('[name=stableRaw]')
+  await page.evaluate(() => { window.rejectEdit = true })
+  await stableInput.fill('尚未写入稳定性原文')
+  await page.evaluate(() => { window.rejectEdit = false })
+  await $('[name=cores]').fill('12')
+  assert.equal(await check(), false)
+  assert.equal(await stableInput.inputValue(), '尚未写入稳定性原文')
+  assert.equal(await $('.export-stable').isDisabled(), true)
+  await reset.click()
+  assert.match(await stableInput.inputValue(), /%nprocshared=12/i)
+  await $('[name=stepName]').fill('   ')
+  await charge.fill('1.5')
+  await method.fill('MP2')
+  assert.equal(await $('[name=stepName]').inputValue(), '   ')
+  assert.equal(await charge.inputValue(), '1.5')
+  await charge.fill('0')
+  assert.equal(await check(), false)
+  assert.equal(await page.evaluate(() => document.activeElement.name), 'stepName')
+  await reset.click()
+  assert.equal(await $('[name=stepName]').inputValue(), step.name)
+  assert.equal(await method.inputValue(), 'MP2', '恢复时保留已写入的其他字段')
+  assert.equal(await check(), true)
+  await page.evaluate(() => load({}))
+  await $('[data-mode=raw]').click()
+  const previous = await $('[name=raw]').inputValue()
+  await page.evaluate(() => { window.rejectEdit = true })
+  await $('[name=raw]').fill('原文未写入')
+  await $('[name=raw]').blur()
+  assert.equal(await check(), false)
+  assert.equal(await $('[name=raw]').inputValue(), '原文未写入')
+  await reset.click()
+  assert.equal(await $('[name=raw]').inputValue(), previous)
+  await page.evaluate(() => { window.rejectEdit = false })
+  await $('[name=raw]').fill('待继续编辑的原文')
+  assert.equal(await check(), true, '可以保存完整写入的原文草稿')
+  assert.equal(await page.evaluate(() => state.raw), '待继续编辑的原文')
+  assert.equal(await $('.export-input').isDisabled(), true)
+  await page.evaluate(() => load({}))
+  await $('[data-mode=basic]').click()
   await $('[name=stepName]').fill('核对自旋')
   assert.equal(await page.evaluate(() => state.name), '核对自旋')
   assert.ok(await $('[name=method]').evaluate(field => field.list.options.length > 10))

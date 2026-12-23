@@ -1,6 +1,9 @@
 import {
-  compareRecords, parseLog, verifyStep, evidenceLabels, resultsCSV, restoreRecord, isSinglePoint, isGeometryAvailable, HARTREE_TO_KJ_MOL
+  compareRecords, readResult, verifyStep, evidenceLabels, resultsCSV, removeRecord, isSinglePoint, isGeometryAvailable,
+  frequencyIssue, HARTREE_TO_KJ_MOL
 } from './results.mjs'
+import { atomLabels } from './molecule.mjs'
+import { icon } from './icons.mjs'
 import { projectStepIssues } from './flow.mjs'
 import { renderThermo, selectReference } from './thermo-view.mjs'
 
@@ -19,10 +22,10 @@ export async function importLogs(records, files) {
       if (record.source !== path) continue
       const same = hash === record.digest
       found ||= same
-      if (same) next[i] = restoreRecord(record, text)
+      if (same) next[i] = await readResult(text,path,record)
       else if (record.available) next[i] = { ...record, available: false }
     }
-    if (!found) next.push({ ...parseLog(text, path), digest: hash })
+    if (!found) next.push({ ...await readResult(text,path), digest: hash })
   }
   return next
 }
@@ -113,15 +116,16 @@ function scientific(row) {
   if (r.branch === 'H·' && row.state === 'eligible') return '氢原子 · 无振动模式'
   if (r.maxSteps) return r.maxSteps + ' 步停止'
   if (!r.optimized) return '未确认收敛'
+  const issue = frequencyIssue(r)
+  if (issue) return issue
   if (r.imaginary.length) return r.imaginary.length + ' 个虚频'
-  if (!r.frequencies.length) return '未见频率'
   return '收敛 · 无虚频'
 }
 
-function resultList(rows, select) {
+function resultList(rows, select, remove) {
   const body = tag('tbody')
   const headings = ['输出文件', '角色', '运行状态', '科学检查', '对照资格', '焓 / Hartree', '电子能 / Hartree']
-  const header = tag('tr', '', ...headings.map(label => tag('th', '', label)))
+  const header = tag('tr', '', ...headings.map(label => tag('th', '', label)), tag('th', 'r-remove-cell', '操作'))
   for (const row of rows) {
     const r = row.record
     const name = button(r.label, () => select(r), 'r-name')
@@ -134,9 +138,14 @@ function resultList(rows, select) {
     else if (row.reason === '尚未选用') state = '未选用'
     const qualification = tag('td', '', tag('span', 'r-state ' + row.state, state))
     qualification.title = row.reason || ''
+    const trash = button('', () => remove(r), 'r-remove')
+    trash.innerHTML = icon('trash')
+    trash.title = '删除记录 · ' + r.label
+    trash.setAttribute('aria-label', trash.title)
+    trash.setAttribute('aria-haspopup', 'dialog')
     const tr = tag('tr', '',
       tag('td', '', name), tag('td', '', show(r.branch)), tag('td', '', runLabel[r.status]),
-      tag('td', '', scientific(row)), qualification, numeric('enthalpy'), numeric('electronic', 8))
+      tag('td', '', scientific(row)), qualification, numeric('enthalpy'), numeric('electronic', 8), tag('td', 'r-remove-cell', trash))
     tr.onclick = event => { if (!event.target.closest('button')) select(r) }
     tr.dataset.id = r.id
     body.append(tr)
@@ -156,6 +165,31 @@ function excerpts(evidence) {
   return result
 }
 
+function confirmAction(page, dialog, label, className) {
+  const cancel = button('取消', () => dialog.close())
+  cancel.autofocus = true
+  dialog.append(tag('div', 'dialog-foot', cancel, button(label, () => dialog.close('ok'), className)))
+  page.append(dialog)
+  return new Promise(resolve => {
+    dialog.onclose = () => {
+      dialog.remove()
+      resolve(dialog.returnValue === 'ok')
+    }
+    dialog.showModal()
+  })
+}
+
+function confirmDeletion(page, record, affected, resetReference) {
+  const title = '删除这条结果记录？'
+  const dialog = tag('dialog', 'r-delete-dialog', tag('h2', '', title),
+    tag('div', 'r-subject', tag('strong', '', record.label), tag('div', 'r-path', record.source)),
+    tag('p', '', '仅从当前项目中移除，保留原始日志、计算文件和任务中心记录。'))
+  dialog.setAttribute('aria-label', title)
+  if (affected) dialog.append(tag('p', 'r-warning', '保留其余记录，其中 ' + affected + ' 条关联结果需重新核对才能选用。'))
+  if (resetReference) dialog.append(tag('p', 'r-warning', '多位点参照将恢复为自动选择。'))
+  return confirmAction(page, dialog, '删除记录', 'r-destructive')
+}
+
 function confirmGeometry(page, row) {
   const r = row.record
   const converged = r.status === 'normal' && r.optimized && !r.stopped
@@ -168,18 +202,8 @@ function confirmGeometry(page, row) {
   } else if (row.state !== 'eligible') {
     dialog.append(tag('p','r-warning',row.reason + '。仅用作起始结构，不可据此作出比较结论。'))
   }
-  const cancel = button('取消',()=>dialog.close())
-  cancel.autofocus=true
-  dialog.append(tag('p','','将根据本份日志中的坐标建立独立草稿。保留原始记录，不继承计算结果或提交作业。'),
-    tag('div','dialog-foot',cancel,button('创建独立副本',()=>dialog.close('create'),'r-primary')))
-  page.append(dialog)
-  return new Promise(resolve=>{
-    dialog.onclose=()=>{
-      dialog.remove()
-      resolve(dialog.returnValue==='create')
-    }
-    dialog.showModal()
-  })
+  dialog.append(tag('p','','将根据本份日志中的坐标建立独立草稿。保留原始记录，不继承计算结果或提交作业。'))
+  return confirmAction(page, dialog, '创建独立副本', 'r-primary')
 }
 
 function evidencePanel(row, rows, select, locate, geometry, research) {
@@ -233,7 +257,7 @@ function evidencePanel(row, rows, select, locate, geometry, research) {
   return panel
 }
 
-function reviewPanel(row, records, steps, issues, commit, setDraft) {
+function reviewPanel(row, records, steps, issues, commit, setDraft, draft) {
   const r = row.record
   const roles = [['', '未指定'], ['A', 'A · 参照'], ['B', 'B · 比较'], ['母体', '母体'], ['H·', 'H·'], ['other', '其他分支']]
   const other = r.branch && !roles.slice(0, -1).some(([id]) => id === r.branch)
@@ -252,8 +276,18 @@ function reviewPanel(row, records, steps, issues, commit, setDraft) {
   }
   custom.oninput = role.onchange
   role.onchange()
+  const origins = new Map()
+  function siteName(s) {
+    if (!s.site) return ''
+    if (!origins.has(s.originId)) {
+      const origin = steps.find(t => t.id === s.originId)
+      origins.set(s.originId, origin && atomLabels(origin.mol))
+    }
+    const labels = origins.get(s.originId)
+    return ' (' + (labels?.get(s.site.o) ?? s.site.o) + '–' + (labels?.get(s.site.h) ?? s.site.h) + ')'
+  }
   const step = selector([['', '独立历史记录'], ...steps.map((s, i) =>
-    [s.id, (i + 1) + ' · ' + s.name + (s.site ? ' (' + s.site.o + '–' + s.site.h + ')' : '') +
+    [s.id, (i + 1) + ' · ' + s.name + siteName(s) +
       ' · ' + (issues.get(s.id) || verifyStep(r, s) || '层级与原子顺序相符')])], r.stepId)
   const previous = selector([['', '原作业'], ...records.filter(x => x.id !== r.id && x.kind === r.kind)
     .map(x => [x.id, show(x.branch) + ' · ' + x.source])], r.restartOf)
@@ -272,12 +306,14 @@ function reviewPanel(row, records, steps, issues, commit, setDraft) {
   const actions = tag('div', 'r-actions', associate)
   if (r.kind !== 'stability') actions.append(button('确认选用', () => save(true), 'r-primary'))
   const controls = [role, custom, step, previous, stability, review]
-  const initial = controls.map(el => el.value)
-  const reset = button('重置复核编辑', () => {
-    controls.forEach((el,i) => { el.value = initial[i] })
+  const values = () => controls.map(el => el.value)
+  const initial = values()
+  function restore(data) {
+    controls.forEach((el,i) => { el.value = data[i] })
     role.onchange()
     changed()
-  })
+  }
+  const reset = button('重置复核编辑', () => restore(initial))
   reset.hidden = true
   const pending = tag('div', 'r-warning', '保存关联后暂停选用，请复核后再确认。')
   pending.hidden = true
@@ -294,15 +330,16 @@ function reviewPanel(row, records, steps, issues, commit, setDraft) {
     setDraft(dirty)
   }
   panel.oninput = panel.onchange = changed
-  return panel
+  if (draft) restore(draft)
+  return {panel, values}
 }
 
-export function renderResults(el, project, { onChange, openLogs, exportText, checkSources, onDraft, onGeometry, onResearch }) {
+export function renderResults(el, project, { onChange, openLogs, exportText, checkSources, onDraft, onGeometry, onResearch,
+  camera, onCamera, cameraStepId }) {
   const { steps } = project
   const issues = projectStepIssues(steps)
-  const records = checkSteps(project.records, steps, issues)
-  const comparison = compareRecords(records)
-  const { rows } = comparison
+  let records = project.records
+  let rows, list, details, review
   const view = viewByProject.get(project) ?? {}
   viewByProject.set(project,view)
   const page = tag('section', 'results-page')
@@ -320,36 +357,51 @@ export function renderResults(el, project, { onChange, openLogs, exportText, che
     message.textContent = '复核修改尚未提交。请先保存关联，或点击“重置复核编辑”放弃修改。'
     return true
   }
-  const update = (next, id) => {
+  const update = (next, id, transition) => {
     if (!el.contains(page)) return
     const changed = { ...project, records: next }
-    viewByProject.set(changed,{...view,id})
-    onChange(changed)
+    const siteId = next.some(r => r.id === view.siteId && r.active) ? view.siteId : undefined
+    // 确认操作已核对整批原件，只在本次同步重绘中复用。撤销或重新进入时必须再核对。
+    const nextView = {...view,id,siteId,transition}
+    viewByProject.set(changed,nextView)
+    try { onChange(changed) }
+    finally { delete nextView.transition }
   }
   async function run(task, committing = false) {
     if (page.inert || (!committing && blockDraft())) return
     message.textContent = ''
+    const trigger = document.activeElement
     page.inert = true
     try { await task() }
     catch (err) { message.textContent = err.message || String(err) }
-    finally { page.inert = false }
+    finally {
+      page.inert = false
+      if (page.isConnected && page.contains(trigger)) trigger.focus({preventScroll:true})
+    }
   }
   async function verified() {
-    if (!checkSources) throw new Error('无法核对日志来源，已取消操作')
-    return checkSteps(await checkSources(records),steps,issues)
+    page.setAttribute('aria-busy','true')
+    count.textContent = '正在核对 ' + records.length + ' 份日志…'
+    let checked
+    try {
+      if (!checkSources) throw new Error('无法核对日志来源，已取消操作')
+      checked = checkSteps(await checkSources(records),steps,issues)
+    } catch (error) {
+      if (el.contains(page)) draw(checkSteps(records.map(r => ({...r,available:false})),steps,issues))
+      throw error
+    } finally {
+      page.removeAttribute('aria-busy')
+      count.textContent = records.length + ' 条记录'
+    }
+    if (!el.contains(page)) return
+    // 摘要匹配时原文不变。只刷新本页的核验状态，不写入项目或撤销栈。
+    if (!list || checked.some((r,i) => r.available !== records[i].available)) draw(checked)
+    return checked
   }
   const changeReference = id => run(async () => {
     const checked = await verified()
     if (!el.contains(page)) return
-    let selected
-    try { selected=selectReference(checked,id) }
-    catch (error) {
-      update(checked,view.id)
-      const notice = el.querySelector('.r-message')
-      if (notice) notice.textContent=error.message
-      return
-    }
-    update(selected,view.id)
+    update(selectReference(checked,id),view.id,'verified')
   })
   const openRecord = (id,copy) => run(async () => {
     const checked = await verified()
@@ -357,7 +409,7 @@ export function renderResults(el, project, { onChange, openLogs, exportText, che
     const row = compareRecords(checked).rows.find(item=>item.record.id===id)
     const r = row?.record
     if (!r?.available || (copy && !isGeometryAvailable(r))) {
-      update(checked,id)
+      update(checked,id,'verified')
       const notice = el.querySelector('.r-message')
       if (notice) notice.textContent = !r?.available ? '原件不可访问或已改变，请重新定位日志。' : '未核实本步优化的完整坐标。'
       return
@@ -374,34 +426,62 @@ export function renderResults(el, project, { onChange, openLogs, exportText, che
   const download = button('导出 CSV', () => run(async () => {
     const checked = await verified()
     if (!el.contains(page)) return
-    const changed = checked.some((r, i) => JSON.stringify(r) !== JSON.stringify(records[i]))
+    const original = checkSteps(project.records,steps,issues)
+    const changed = checked.some((r, i) => JSON.stringify(r) !== JSON.stringify(original[i]))
     let failure
     try { await exportText('结果对照.csv', resultsCSV(checked)) }
     catch (error) { failure = error }
     if (!el.contains(page)) return
-    if (changed) update(checked, view.id)
+    if (changed) update(checked,view.id,'verified')
     if (failure) {
       const notice = el.querySelector('.r-message')
       if (notice) notice.textContent = '导出失败 · ' + (failure.message || String(failure))
     }
   }))
   download.disabled = !records.length
-  page.append(tag('div', 'r-head', tag('h2', '', '结果对照'), tag('span', 'r-hint', records.length + ' 条记录'),
-    tag('div', 'r-actions', download, button('导入目录', () => load(true)), button('导入日志', () => load(false), 'r-primary'))), message)
+  const count = tag('span', 'r-hint', records.length + ' 条记录')
+  const head = tag('div', 'r-head', tag('h2', '', '结果对照'), count,
+    tag('div', 'r-actions', download, button('导入目录', () => load(true)), button('导入日志', () => load(false), 'r-primary')))
+  page.append(head, message)
   el.replaceChildren(page)
+  function afterRemoval() {
+    if (!el.contains(page)) return
+    message.textContent ||= '已移除结果记录。按 Ctrl+Z 撤销，按 Ctrl+S 保存项目。'
+    page.querySelector(records.length ? '.r-list tr[aria-selected=true] .r-name' : '.r-head .r-primary')?.focus()
+  }
   if (!records.length) {
     page.append(tag('section', 'r-empty', tag('h3', '', '尚未导入计算结果'),
       tag('p', '', '选择 Gaussian 的 .log、.out 文件或作业目录，包含原作业、续算和稳定性日志。'),
       tag('p', 'r-hint', '导入只读取文件。核对来源和计算条件后，可指定 A、B 或自定义位点。')))
+    if (view.transition === 'removed') afterRemoval()
     return
   }
-  const list = resultList(rows, select)
-  const details = tag('div', 'r-details')
-  page.append(summary(comparison, select),renderThermo(comparison,view,select,changeReference),list,details)
-  select(records.find(r => r.id === view.id) || records[0])
+  const remove = r => run(async () => {
+    const { remaining, affected } = removeRecord(records, r.id)
+    const resetReference = records.some(item => item.thermoReference) && !remaining.some(item => item.thermoReference)
+    if (!await confirmDeletion(page, r, affected, resetReference) || !el.contains(page)) return
+    const adjacent = remaining[records.indexOf(r)] ?? remaining.at(-1)
+    update(remaining, view.id === r.id ? adjacent?.id : view.id, 'removed')
+  })
+  if (view.transition === 'verified') draw(checkSteps(records,steps,issues))
+  else {
+    const ready = run(verified)
+    if (view.transition === 'removed') ready.then(afterRemoval)
+  }
+
+  function draw(checked) {
+    records = checked
+    const comparison = compareRecords(records)
+    rows = comparison.rows
+    list = resultList(rows, select, remove)
+    details = tag('div', 'r-details')
+    page.replaceChildren(head, message, summary(comparison, select),
+      renderThermo(comparison,view,select,changeReference,{steps,camera,onCamera,cameraStepId}),list,details)
+    select(records.find(r => r.id === view.id) || records[0])
+  }
 
   function select(r, key) {
-    if (details.dataset.id !== r.id && blockDraft()) return
+    if (view.id !== r.id && blockDraft()) return
     view.id = r.id
     const row = rows.find(item => item.record.id === r.id)
     for (const tr of list.querySelectorAll('tbody tr')) {
@@ -409,10 +489,13 @@ export function renderResults(el, project, { onChange, openLogs, exportText, che
       tr.setAttribute('aria-selected', String(active))
       if (active) tr.scrollIntoView({ block: 'nearest' })
     }
-    const commit = (patch, active) => run(() => {
-      const [edited] = checkSteps([{ ...r, ...patch }], steps, issues)
-      const next = linkRecord(records, r.id, edited, active)
-      update(next, r.id)
+    const commit = (patch, active) => run(async () => {
+      const checked = active ? await verified() : records
+      if (!el.contains(page)) return
+      const fresh = checked.find(item => item.id === r.id)
+      const [edited] = checkSteps([{ ...fresh, ...patch }], steps, issues)
+      const next = linkRecord(checked, r.id, edited, active)
+      update(next, r.id, active ? 'verified' : undefined)
       setDraft(false)
     }, true)
     const locate = () => run(async () => {
@@ -420,13 +503,14 @@ export function renderResults(el, project, { onChange, openLogs, exportText, che
       if (!files?.length) return
       if (files.length !== 1 || await digest(files[0].text) !== r.digest)
         throw new Error('请只选择一份与原记录内容一致的日志')
-      const restored = restoreRecord({ ...r, source: files[0].path }, files[0].text)
+      const restored = await readResult(files[0].text,files[0].path,{...r,source:files[0].path})
       update(records.map(x => x.id === r.id ? restored : x), r.id)
     })
     if (details.dataset.id !== r.id) {
       message.textContent = ''
       details.dataset.id = r.id
-      details.replaceChildren(reviewPanel(row, records, steps, issues, commit, setDraft),
+      review = reviewPanel(row, records, steps, issues, commit, setDraft, dirty ? review.values() : null)
+      details.replaceChildren(review.panel,
         evidencePanel(row, rows, select, locate, onGeometry && (()=>openRecord(r.id,true)), onResearch && (()=>openRecord(r.id,false))))
     }
     if (key) {

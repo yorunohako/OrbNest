@@ -1,5 +1,6 @@
 import { defaults, structureIssue } from './flow.mjs'
-import { draftGjf, makeGjf, makeStabilityGjf, parseGjf, patchGjf, requiresBasis, routeWords } from './gjf.mjs'
+import { atomLabels } from './molecule.mjs'
+import { draftGjf, makeGjf, makeStabilityGjf, parseGjf, patchGjf, requiresBasis, routeWords, validateField } from './gjf.mjs'
 import { BASES, METHODS, TASKS, getTask, setTask, supportsStable, openMethods, isComposite, reviewParameters } from './methods.mjs'
 import { visualInput, visualLabel, openVisual } from './visual.mjs'
 
@@ -147,7 +148,7 @@ export function buildQuestion(project, all = false) {
     lines.push(`• ${name} · ${format}${choices}，预设 ${defaults[key]}`)
   }
   lines.push('• 任务类型 · ' + TASKS.map(({ label }) => label).join('、') + '，也可保留自定义关键词。')
-  const names = new Map(project.steps.map(s => [s.id, safe(s.name)]))
+  const byId = new Map(project.steps.map(s => [s.id, s]))
   for (const [index, step] of project.steps.entries()) {
     if (!all && step.id !== project.activeId) continue
     const parsed = parseInput(step)
@@ -156,8 +157,14 @@ export function buildQuestion(project, all = false) {
     lines.push('', `第 ${index + 1} 步 · ${safe(step.name)}`)
     lines.push('结构 · ' + (parsed?.allCheck ? 'Geom=AllCheck，读取检查点' :
       atoms?.length ? `${composition(atoms)}，${atoms.length} 个原子，坐标单位 Å` : '未知'))
-    if (step.site) lines.push(`母体位点 · ${safe(step.site.o)}–${safe(step.site.h)}，移除 ${safe(step.site.h)}`)
-    if (step.parentId) lines.push('来源 · ' + (names.get(step.parentId) ?? '未知') + (step.locked ? '（手动）' : '（自动）'))
+    if (step.site) {
+      const origin = byId.get(step.originId)
+      const labels = origin && atomLabels(origin.mol)
+      const o = safe(labels?.get(step.site.o) ?? step.site.o)
+      const h = safe(labels?.get(step.site.h) ?? step.site.h)
+      lines.push(`母体位点 · ${o}–${h}，移除 ${h}`)
+    }
+    if (step.parentId) lines.push('来源 · ' + safe(byId.get(step.parentId)?.name) + (step.locked ? '（手动）' : '（自动）'))
     lines.push('任务类型 · ' + currentTask(settings).label)
     if (step.visual) lines.push('专项设置 · ' + visualLabel(step) + '，请另行核对本地附加输入。')
     if (!parsed && step.autoResources) lines.push('资源 · 核数和内存为草稿值，提交时自动分配。')
@@ -226,8 +233,8 @@ function textPatch(step, raw, parsed) {
 
 function renderField([key, [name, format]]) {
   const searchable = key === 'method' || key === 'basis'
-  const list = searchable ? `list="choices-${key}"` : key === 'route' ? '' :
-    `type="number" step="1" ${key === 'charge' ? '' : 'min="1"'}`
+  // number 控件会把 "-"、"1e" 等输入变成空串，失去区分清空与输入未完成的依据。
+  const list = searchable ? `list="choices-${key}"` : key === 'route' ? '' : 'inputmode="numeric"'
   const unit = { memMB: 'MB', cores: '核', charge: 'e' }[key]
   return `<label class="param-${key}">${name}
     <span class="entry"><input name="${key}" ${list} aria-label="${name}" placeholder="未指定"
@@ -238,7 +245,35 @@ function renderField([key, [name, format]]) {
 
 const shortcuts = [['SCF', '自洽场'], ['SCRF', '溶剂'], ['TD', '激发态'], ['Pop', '布居分析']]
 
-export function renderPanel(el, project, { onPatch, onExport, notify, getSelection = () => [], onVisualCopy }) {
+function fieldValue({ name, value }) {
+  const numeric = typeof defaults[name] === 'number'
+  const result = numeric ? (/^[+-]?\d+$/.test(value) ? Number(value) : NaN) : value
+  try { validateField(name, result) }
+  catch (e) {
+    if (['method', 'basis'].includes(name) && value.includes('/') && !/^oniom\b/i.test(value)) {
+      throw new Error('方法与基组请分栏填写，去掉中间的 /。')
+    }
+    throw e
+  }
+  return result
+}
+
+// 只阻止没有写进项目的编辑。已完整写入的原文草稿即使不能导出，也允许保存。
+export function hasPending(el) {
+  return !!el.querySelector('[aria-invalid=true]')
+}
+
+export function checkPending(el, notify) {
+  const field = el.querySelector('[aria-invalid=true]')
+  if (!field) return true
+  const details = field.closest('details')
+  if (details) details.open = true
+  field.focus()
+  notify(el.querySelector('.param-error').textContent + ' 请修正或点「恢复已写入值」。')
+  return false
+}
+
+export function renderPanel(el, project, { onPatch, onExport, notify, onPending, getSelection = () => [], onVisualCopy }) {
   const $ = selector => el.querySelector(selector)
   let step = project.steps.find(s => s.id === project.activeId)
   const mode = el.dataset.panelMode ?? 'basic'
@@ -278,6 +313,7 @@ export function renderPanel(el, project, { onPatch, onExport, notify, getSelecti
       <div class="param-refs"></div>
       <div class="param-changes"></div>
       <div class="param-error" role="alert"></div>
+      <button type="button" data-restore-pending hidden>恢复已写入值</button>
       <details class="detach-raw" hidden>
         <summary>改用纯原文输入</summary>
         <p>此操作将清除本步画布上的结构和原子编号，保留 GJF 原文。可撤销。请自行核对未解析的坐标。</p>
@@ -321,6 +357,8 @@ export function renderPanel(el, project, { onPatch, onExport, notify, getSelecti
   const stableEditor = $('[name=stableRaw]')
   const stableRoute = $('[name=stableRoute]')
   const error = $('.param-error')
+  const restore = $('[data-restore-pending]')
+  const pending = new Map()
   const exportButton = $('.export-input')
   const stableButton = $('.export-stable')
   let text = '', stableText = '', parsed = parseInput(step)
@@ -336,8 +374,14 @@ export function renderPanel(el, project, { onPatch, onExport, notify, getSelecti
     $('.param-content').scrollTop = 0
     $('.stable').open = value === 'advanced'
   }
-  for (const button of el.querySelectorAll('button[data-mode]')) button.onclick = () => switchMode(button.dataset.mode)
+  for (const button of el.querySelectorAll('button[data-mode]')) button.onclick = () => {
+    if (checkPending(el, notify)) switchMode(button.dataset.mode)
+  }
   switchMode(mode)
+
+  function syncValue(input, value) {
+    if (document.activeElement !== input && !pending.has(input)) input.value = value ?? ''
+  }
 
   function updateStable() {
     const available = canFollow(step, parsed)
@@ -348,14 +392,15 @@ export function renderPanel(el, project, { onPatch, onExport, notify, getSelecti
     $('.stable').hidden = !available
     if (!available) {
       stableButton.disabled = true
-      stableEditor.value = stableText = ''
+      stableText = ''
+      syncValue(stableEditor, stableText)
       return
     }
     const independent = parseInput(step.stable)
     stableRoute.closest('label').hidden = !!independent
     $('.follow').hidden = !independent
     $('.stable-warnings').textContent = independent?.issues.filter(x => !independent.errors.includes(x)).join('\n') ?? ''
-    if (document.activeElement !== stableRoute) stableRoute.value = step.stable.route
+    syncValue(stableRoute, step.stable.route)
     let issue = ''
     try {
       if (exportButton.disabled) throw new Error('请先修复本步输入。')
@@ -366,7 +411,7 @@ export function renderPanel(el, project, { onPatch, onExport, notify, getSelecti
     }
     stableButton.disabled = !!issue
     $('.stable-error').textContent = issue
-    if (document.activeElement !== stableEditor) stableEditor.value = stableText
+    syncValue(stableEditor, stableText)
   }
 
   function refresh() {
@@ -399,7 +444,7 @@ export function renderPanel(el, project, { onPatch, onExport, notify, getSelecti
         (!!step.visual && (key === 'route' || (fixedTheory && ['method', 'basis'].includes(key))))
       if (key === 'basis') input.placeholder = noBasis ? '无需基组' : '搜索或输入'
       if (key === 'method') input.placeholder = '搜索或输入'
-      if (document.activeElement !== input) input.value = settings[key] ?? ''
+      syncValue(input, settings[key])
       if (original && original[key] !== settings[key]) {
         changes.push(`${fields[key][0]} ${original[key] ?? '未指定'} → ${settings[key] ?? '未指定'}`)
       }
@@ -434,8 +479,9 @@ export function renderPanel(el, project, { onPatch, onExport, notify, getSelecti
       warnings.push('保留了原有的稳定性草稿，当前任务不使用该后续步骤。')
     }
     $('.param-warnings').textContent = [...new Set(warnings)].join('\n')
-    if (document.activeElement !== editor) editor.value = text
+    syncValue(editor, text)
     updateStable()
+    showPending()
   }
 
   function commit(patch) {
@@ -451,6 +497,55 @@ export function renderPanel(el, project, { onPatch, onExport, notify, getSelecti
     commit(patch)
     parsed = next
   }
+
+  function showPending() {
+    restore.hidden = !pending.size
+    if (!pending.size) return
+    error.textContent = '未写入 · ' + [...pending.values()].join(' · ')
+    exportButton.disabled = stableButton.disabled = true
+  }
+
+  // 失焦、修改其他字段、回填预览都不能丢掉被拒绝的输入。
+  function bindEdit(input, write, update = refresh) {
+    input.oninput = () => {
+      if (input.readOnly) return
+      const hadPending = !!pending.size
+      try {
+        write()
+        input.removeAttribute('aria-invalid')
+        pending.delete(input)
+      } catch (e) {
+        input.setAttribute('aria-invalid', 'true')
+        pending.set(input, e.message)
+        showPending()
+        if (!hadPending) onPending?.()
+        return
+      }
+      if (hadPending) refresh()
+      else update?.()
+      if (hadPending && !pending.size) onPending?.()
+    }
+  }
+
+  restore.onclick = () => {
+    for (const input of pending.keys()) {
+      input.blur()
+      input.removeAttribute('aria-invalid')
+    }
+    pending.clear()
+    name.value = step.name
+    refresh()
+    onPending?.()
+  }
+
+  // 参数库、专项和恢复联动会成组改写字段，先让用户处理未写入内容。
+  $('.param-content').addEventListener('click', event => {
+    const button = event.target.closest('button')
+    if (button && button !== restore && !checkPending(el, notify)) {
+      event.preventDefault()
+      event.stopPropagation()
+    }
+  }, true)
 
   visualButton.onclick = async () => {
     try {
@@ -490,6 +585,7 @@ export function renderPanel(el, project, { onPatch, onExport, notify, getSelecti
     } catch (e) { notify(e.message) }
   }
   auto.onchange = () => {
+    if (!checkPending(el, notify)) { auto.checked = step.autoResources === true; return }
     try { commit({ autoResources: auto.checked }) }
     catch (e) { auto.checked = step.autoResources === true; notify(e.message) }
   }
@@ -517,17 +613,19 @@ export function renderPanel(el, project, { onPatch, onExport, notify, getSelecti
     else if (step.autoResources && ('cores' in settings || 'memMB' in settings)) commit({ settings, autoResources: false })
     else commit({ settings })
     if (current().basis) lastBasis = current().basis
-    refresh()
   }
 
-  name.oninput = () => {
-    if (!name.value.trim()) return
+  bindEdit(name, () => {
+    if (!name.value.trim()) throw new Error('请填写步骤名称。')
     commit({ name: name.value })
     name.title = '重命名步骤 · ' + step.name
-  }
-  name.onblur = () => { name.value = step.name }
+  }, null)
   task.onchange = () => {
-    try { setSettings({ route: setTask(current().route ?? '', task.value) }) }
+    if (!checkPending(el, notify)) { task.value = currentTask(current()).value; return }
+    try {
+      setSettings({ route: setTask(current().route ?? '', task.value) })
+      refresh()
+    }
     catch (e) {
       task.value = currentTask(current()).value
       notify(e.message)
@@ -541,50 +639,22 @@ export function renderPanel(el, project, { onPatch, onExport, notify, getSelecti
         onApply(changes) {
           if (!el.contains(button)) throw new Error('步骤已切换，请重新打开参数库。')
           setSettings(changes)
+          refresh()
         },
       })
     }
   }
 
   for (const input of el.querySelectorAll('.param-fields input')) {
-    input.oninput = () => {
-      try {
-        const key = input.name
-        const value = input.type === 'number' ? (input.value === '' ? null : input.valueAsNumber) : input.value
-        setSettings({ [key]: value })
-        input.removeAttribute('aria-invalid')
-      } catch (e) {
-        input.setAttribute('aria-invalid', 'true')
-        error.textContent = '未写入 · ' + e.message
-        exportButton.disabled = true
-      }
-    }
-    input.onblur = () => {
-      if (input.hasAttribute('aria-invalid')) {
-        notify(error.textContent)
-        input.removeAttribute('aria-invalid')
-      }
-      refresh()
-    }
+    bindEdit(input, () => {
+      if (input.value === '' && (current()[input.name] ?? '') === '') return
+      setSettings({ [input.name]: fieldValue(input) })
+    })
+    input.onblur = () => syncValue(input, current()[input.name])
   }
-  editor.oninput = () => {
-    if (editor.readOnly) return
-    try {
-      applyText(rawValue(text, editor.value))
-      refresh()
-    } catch (e) {
-      error.textContent = '未写入 · ' + e.message
-      exportButton.disabled = true
-    }
-  }
-  stableRoute.oninput = () => {
-    commit({ stable: { route: stableRoute.value } })
-    updateStable()
-  }
-  stableEditor.oninput = () => {
-    commit({ stable: { raw: rawValue(stableText, stableEditor.value), rawEdited: true } })
-    updateStable()
-  }
+  bindEdit(editor, () => applyText(rawValue(text, editor.value)))
+  bindEdit(stableRoute, () => commit({ stable: { route: stableRoute.value } }), updateStable)
+  bindEdit(stableEditor, () => commit({ stable: { raw: rawValue(stableText, stableEditor.value), rawEdited: true } }), updateStable)
   $('.follow').onclick = () => {
     commit({ stable: { raw: '', rawEdited: false } })
     updateStable()

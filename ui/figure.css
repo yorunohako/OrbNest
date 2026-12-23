@@ -1,0 +1,79 @@
+dialog.figure-dialog {
+  width:min(880px,94vw); height:min(566px,92dvh); max-width:94vw; max-height:92dvh;
+  overflow:hidden; padding:0; background:#fbfbfaf7; color:var(--ink);
+  border:1px solid #ffffffd6; border-radius:19px; box-shadow:0 24px 80px #17191f40;
+}
+.figure-dialog form { height:100%; display:grid; grid-template-rows:auto minmax(0,1fr) auto }
+.figure-head,.figure-foot { display:flex; align-items:center; gap:10px; padding:14px 19px }
+.figure-head { border-bottom:1px solid var(--line) }
+.figure-head h2 { margin:0; font-size:17px; flex:none }
+.figure-head span,.figure-stage output,.figure-row span { color:var(--muted); font-size:12px }
+.figure-head span { margin-left:auto; text-align:right }
+.figure-body { min-height:0; display:grid; grid-template-columns:minmax(0,1fr) 258px }
+.figure-stage {
+  min-height:0; min-width:0; display:grid; grid-template-rows:minmax(0,1fr) auto; justify-items:center;
+  align-items:center; background:#ededed; gap:15px; padding:24px 24px 14px;
+}
+.figure-stage output { grid-row:2; min-height:18px; line-height:18px }
+.figure-preview {
+  display:flex; align-items:center; justify-content:center; width:100%; height:100%;
+  min-height:0; min-width:0;
+}
+.figure-preview canvas {
+  min-width:0; max-width:100%; max-height:100%; width:auto; height:auto;
+  background:repeating-conic-gradient(#e4e6e8 0 25%,#fff 0 50%) 0 0/18px 18px;
+  box-shadow:0 1px 3px #22222618,0 10px 22px #2222260b;
+}
+.figure-settings {
+  min-height:0; min-width:0; overflow:auto; overscroll-behavior:contain;
+  margin:0; padding:12px 18px 16px; border:none; border-left:1px solid var(--line);
+}
+.figure-settings legend { position:absolute; clip-path:inset(100%); width:1px; height:1px; overflow:hidden }
+.figure-settings label { display:flex; gap:8px; margin:9px 0; align-items:center; font-size:13px; font-weight:400 }
+.figure-settings input { width:auto; margin:0; padding:0; accent-color:var(--ink) }
+.figure-settings input[type=checkbox] { width:15px; height:15px }
+.figure-settings input[type=color] {
+  width:25px; height:25px; padding:2px; border-radius:8px; cursor:pointer; background:white;
+}
+.figure-settings input[type=color]:disabled { opacity:.4; cursor:default }
+.figure-settings input[type=color]::-webkit-color-swatch-wrapper { padding:0 }
+.figure-settings input[type=color]::-webkit-color-swatch { border:1px solid #12141814; border-radius:5px }
+.figure-row {
+  display:flex; align-items:center; justify-content:space-between;
+  padding-top:12px; margin-top:13px; border-top:1px solid var(--line); min-height:24px;
+}
+.figure-settings legend+.figure-row { border:0; padding:0; margin:0 }
+.figure-row strong { font-size:13px; font-weight:600 }
+.figure-row label,.figure-row button { margin:0; color:var(--muted); font-size:12px }
+.figure-row button { padding:3px 6px; margin-right:-6px }
+.figure-dimensions { display:grid; grid-template-columns:1fr auto 1fr; gap:9px; align-items:end; color:var(--muted) }
+.figure-dimensions span { padding-bottom:7px }
+.figure-dimensions label { display:block; margin:5px 0 0; min-width:0; font-size:12px }
+.figure-dimensions input { margin-top:4px; width:100%; padding:6px 8px; color:var(--ink); font-size:13px }
+.figure-scale { display:flex; background:#1c1e210e; border-radius:9px; padding:3px }
+.figure-scale button { flex:1; font-size:12px; padding:4px; border-radius:6px }
+.figure-scale button[aria-pressed=true] { background:white; box-shadow:0 1px 3px #16171d25 }
+.figure-layers { border-top:1px solid var(--line); margin-top:13px; padding-top:4px }
+.figure-palette { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:7px; margin-top:6px }
+.figure-palette label { margin:0; gap:6px; font-size:12px; min-width:0 }
+.figure-foot { border-top:1px solid var(--line); gap:8px }
+.figure-foot p { flex:1; line-height:1.5; font-size:12px; max-height:54px; overflow:auto; user-select:text }
+.figure-foot .figure-error { color:#923824 }
+@media(max-width:680px) {
+  .figure-body { grid-template-columns:minmax(0,1fr) 224px }
+  .figure-stage,.figure-settings { padding:12px }
+}
+@media(max-width:490px) {
+  .figure-body { grid-template-columns:1fr; grid-template-rows:minmax(0,1fr) minmax(0,1.35fr) }
+  .figure-settings { border-left:0; border-top:1px solid var(--line) }
+  .figure-stage { gap:7px }
+  .figure-foot { flex-wrap:wrap }
+  .figure-foot p { min-width:100% }
+}
+@media(max-height:620px) {
+  .figure-head,.figure-foot { padding-block:9px }
+  .figure-stage { padding:14px; gap:9px }
+}
+@media(prefers-reduced-motion:reduce) {
+  .figure-dialog button { transition:none; transform:none }
+}

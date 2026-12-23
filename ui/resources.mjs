@@ -13,8 +13,8 @@ export function requested(cores = 1, memory = '256MB') {
 }
 
 export function describe({cores, memoryBytes}) {
-  const size = memoryBytes % MiB === 0 ? memoryBytes / MiB + ' MiB' :
-    memoryBytes % 1024 === 0 ? memoryBytes / 1024 + ' KiB' : memoryBytes + ' 字节'
+  const size = memoryBytes % MiB === 0 ? memoryBytes / MiB + ' MB' :
+    memoryBytes % 1024 === 0 ? memoryBytes / 1024 + ' KB' : memoryBytes + ' 字节'
   return cores + ' 核 / ' + size
 }
 
@@ -35,7 +35,7 @@ export function planResources(items, cap, maxParallel) {
     if (!item.automatic && cores > cap.logical)
       throw Error(item.label + ' 指定了 ' + cores + ' 核，超过本机 ' + cap.logical + ' 个逻辑处理器。')
     if ((item.automatic ? minimum : memoryBytes / MiB) + overhead > cap.memoryMib)
-      throw Error(item.label + ' 加上 256 MiB 开销后超过内存预算，请调整资源。')
+      throw Error(item.label + ' 加上 256 MB 开销后超过内存预算，请调整资源。')
   }
   while (pending.size) {
     const group = []

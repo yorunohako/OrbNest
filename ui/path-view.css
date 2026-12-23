@@ -4,6 +4,10 @@
   font-size:13px; line-height:1.55; font-variant-numeric:tabular-nums; overflow-wrap:anywhere;
 }
 .path-view * { box-sizing:border-box; min-width:0 }
+.path-view [hidden],.path-view.pv-single :is(.pv-profile,.pv-title,[data-pv=checks],.pv-more),
+.path-view.pv-plain :is(.pv-roles,.pv-batch,[data-pv=match]) { display:none }
+.path-view.pv-single .pv-panes { grid-template-columns:minmax(0,1fr) }
+.path-view.pv-single .pv-stage { min-height:clamp(250px,38cqw,480px) }
 .path-view :is(h2,h3,p) { margin:0 }
 .path-view h2 { font-size:17px }
 .path-view h3 { font-size:14px; font-weight:620 }
@@ -25,12 +29,22 @@
 .path-view .pv-roles select { display:block; margin:5px 0; width:100%; height:34px; text-overflow:ellipsis; font-weight:400 }
 .path-view .pv-roles small { display:block; font-weight:400; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
 .path-view .pv-batch { margin:8px 0 14px }
+.path-view .pv-history { margin:0 0 9px; padding:8px 12px; border:1px solid var(--pv-line); border-radius:11px; background:#fafafb }
+.path-view .pv-history summary { font-weight:560; cursor:pointer; font-size:12px }
+.path-view .pv-history .pv-gap { color:#915329 }
+.path-view .pv-history>small { display:block; margin:7px 0 }
+.path-view .pv-attempt { display:flex; align-items:center; flex-wrap:wrap; gap:7px; margin:5px 0; font-size:12px }
+.path-view .pv-attempt select { flex:1 1 180px; text-overflow:ellipsis }
+.path-view .pv-history p { font-size:12px; margin:6px 0; user-select:text }
+.path-view .pv-history button { height:27px; padding:3px 8px }
+.path-view .pv-check span { user-select:text }
 .path-view .pv-panes { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:12px }
 .path-view .pv-panes>section { padding:15px; background:white; border:1px solid var(--pv-line); border-radius:14px }
 .path-view .pv-scene { display:flex; flex-direction:column; gap:8px }
 .path-view .pv-tabs { background:#eff0f0; padding:3px; gap:2px; border-radius:9px }
 .path-view .pv-tabs button { background:none; border:none; height:26px; padding:3px 10px }
 .path-view .pv-tabs [aria-pressed=true] { background:white; box-shadow:0 1px 5px #17191c1a; font-weight:600 }
+.path-view [data-pv=motion] { width:100%; text-overflow:ellipsis }
 .path-view .pv-stage { flex:1; min-height:235px; position:relative }
 .path-view .pv-stage>div { position:absolute; inset:0 }
 .path-view .pv-stage p { position:absolute; inset:0; display:grid; place-items:center; text-align:center; color:var(--pv-muted) }
@@ -43,11 +57,28 @@
 .path-view [data-pv=mode] { flex:1; text-overflow:ellipsis }
 .path-view [data-pv=modes] label { display:flex; align-items:center; gap:5px; font-size:12px; color:var(--pv-muted); white-space:nowrap }
 .path-view .pv-caption { display:block; line-height:1.55 }
+.path-view .pv-caption:empty { display:none }
+.path-view :is([data-pv=origin],[data-pv=source],[data-pv=change]) { user-select:text }
+.path-view [data-pv=notice] { color:#915329; max-height:6em; overflow:auto; white-space:pre-line }
+.path-view .pv-bonds { padding-top:9px; border-top:1px solid var(--pv-line) }
+.path-view .pv-bonds [aria-pressed=true] { color:white; background:#25272b }
+.path-view .pv-bonds [aria-pressed=true]:hover { background:#41454a }
+.path-view [data-pv=reference] { flex:1 0 110px; text-align:right }
+.path-view .pv-scale {
+  display:flex; justify-content:space-between; padding-top:8px; margin-bottom:4px;
+  background:linear-gradient(90deg,#205fb3,#9aa4ae,#c03d26) top/100% 5px no-repeat;
+  font-size:11px; color:#41454a;
+}
+.path-view .pv-scale span { flex:1 }
+.path-view .pv-scale span:nth-child(2) { text-align:center }
+.path-view .pv-scale span:last-child { text-align:right }
+.path-view [data-pv=legend] { padding:8px 10px; background:#f7f8f9; border-radius:9px }
 .path-view [data-pv=plot] { display:block; width:100%; height:clamp(190px,18cqw,230px); margin-top:11px }
 .path-view .pv-metrics { display:grid; grid-template-columns:repeat(3,1fr); margin:14px 0 8px; padding:10px 0; border-block:1px solid var(--pv-line) }
 .path-view .pv-metrics div { font-size:12px; color:var(--pv-muted) }
 .path-view .pv-metrics b { font-size:15px; color:var(--ink,#202329); display:block; margin-top:1px; font-weight:590 }
 .path-view .pv-review { margin:16px 0 8px }
+.path-view [data-pv=reviewHint] { margin-bottom:8px; user-select:text }
 .path-view [data-pv=memo] { width:100%; margin-bottom:6px }
 .path-view .pv-title { margin:19px 0 8px; gap:12px }
 .path-view .pv-check { border-top:1px solid var(--pv-line); display:grid; grid-template-columns:minmax(124px,21%) 56px minmax(0,1fr); align-items:center; padding:9px 0; gap:10px }
@@ -73,4 +104,13 @@
   .path-view .pv-roles { grid-template-columns:repeat(2,minmax(0,1fr)) }
   .path-view .pv-roles label:first-child { grid-column:1 / -1 }
   .path-view .pv-roles label:nth-child(4) { grid-column:auto }
+}
+@container (max-width:365px) {
+  .path-view .pv-check { grid-template-columns:1fr 56px; gap:5px }
+  .path-view .pv-check span { grid-column:1 / -1 }
+  .path-view .pv-tabs { flex:1 0 100% }
+  .path-view .pv-tabs button { flex:1; padding-inline:4px }
+  .path-view input[type=range] { flex:1 0 90%; order:-1 }
+  .path-view [data-pv=speed] { margin-left:auto }
+  .path-view [data-pv=mode] { flex-basis:100% }
 }

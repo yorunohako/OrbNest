@@ -1,10 +1,8 @@
-import { canInferBonds, findHydrogenSites, inferBonds, removeHydrogen, validateMol } from './molecule.mjs'
+import { atomLabels, canInferBonds, findHydrogenSites, inferBonds, removeHydrogen } from './molecule.mjs'
 import { parseGjf, spinIssue } from './gjf.mjs'
+import { defaults, isObject, mustSaveAs, validateProject, validateStep } from './workspace-project.mjs'
 
-export const defaults = Object.freeze({
-  charge: 0, multiplicity: 1, cores: 4, memMB: 4096,
-  method: 'B3LYP', basis: '6-31G(d)', route: 'Opt Freq'
-})
+export { defaults, validateProject }
 
 function draft(name, mol, settings, originId = null, site = null) {
   const id = crypto.randomUUID()
@@ -80,15 +78,30 @@ function requireStructure(project, step) {
   }
 }
 
+const branchLabel = (site, labels) => labels.get(site.o) + '–' + labels.get(site.h)
+
+// 旧稿的自动名称直接拼接了内部 ID。自定义名称、缺失母体的草稿保留原文。
+export function displayStepName({name,site}, originMol) {
+  if (!site || !originMol) return name
+  const previous = site.o + '–' + site.h
+  if (!name.startsWith(previous)) return name
+  const suffix = name.slice(previous.length)
+  if (!/^(?: · (?:后续|副本))*$/.test(suffix)) return name
+  const labels = atomLabels(originMol)
+  if (!labels.has(site.o) || !labels.has(site.h)) return name
+  return branchLabel(site,labels) + suffix
+}
+
 export function addBranches(project, sites, states) {
   const root = project.steps.find(s => s.id === project.activeId)
   if (!root || root.site) throw new Error('请先选择要去氢的母体步骤')
   requireStructure(project, root)
   if (!Array.isArray(sites) || !sites.length) throw new Error('请选择去氢位点')
+  const labels = atomLabels(root.mol)
   const taken = new Set(project.steps.filter(s => s.originId === root.id && s.site).map(s => siteKey(s.site)))
   const branches = sites.map((site,index) => {
     const mol = removeHydrogen(root.mol, site)
-    const label = site.o + '–' + site.h
+    const label = branchLabel(site,labels)
     if (taken.has(siteKey(site))) throw new Error('重复的去氢位点 ' + label)
     taken.add(siteKey(site))
     const {charge,multiplicity} = states?.[index] ?? {
@@ -151,6 +164,7 @@ function inherit(steps) {
 
 // 上一份项目可直接作为撤销快照，不复制或改写已导入的历史记录。
 export function editStep(project, { type, id, patch, direction }) {
+  const legacy = mustSaveAs(project.version)
   const steps = [...project.steps]
   const index = steps.findIndex(s => s.id === id)
   if (index < 0) throw new Error('步骤不存在')
@@ -162,6 +176,7 @@ export function editStep(project, { type, id, patch, direction }) {
       if (type === 'add') requireStructure(project, step)
       const child = structuredClone(step)
       child.id = crypto.randomUUID()
+      delete child.recovery
       child.stable.parentId = child.id
       child.originId ??= step.id
       if (type === 'add') {
@@ -202,8 +217,8 @@ export function editStep(project, { type, id, patch, direction }) {
     default:
       throw new Error('未知的步骤操作')
   }
-  // 旧版会忽略附加段。仅包含专项的项目采用新格式，让旧版明确拒绝。
-  const version = steps.some(s => s.visual != null) ? 2 : 1
+  // 只有旧草稿随专项的增删切换 v1/v2。v3 的显示和锁定与专项无关。
+  const version = legacy ? (steps.some(s => s.visual != null) ? 2 : 1) : 3
   const next = validateProject({ ...project, version, steps: inherit(steps), activeId })
   if (patch?.parentId != null && patch.locked !== false) {
     const source = next.steps.find(s => s.id === patch.parentId)
@@ -213,68 +228,6 @@ export function editStep(project, { type, id, patch, direction }) {
     }
   }
   return next
-}
-
-const isObject = x => x !== null && typeof x === 'object' && !Array.isArray(x)
-const text = x => typeof x === 'string'
-const identifier = x => text(x) && x.trim().length > 0
-const reference = x => x === null || identifier(x)
-
-function validateStep(step) {
-  if (!isObject(step) || !identifier(step.id) || !text(step.name) || !text(step.raw) ||
-      !reference(step.parentId) || !reference(step.originId) || typeof step.locked !== 'boolean') {
-    throw new Error('项目中的步骤信息无效')
-  }
-  const { site, stable, settings } = step
-  if (step.autoResources !== undefined && typeof step.autoResources !== 'boolean')
-    throw new Error('步骤资源模式无效')
-  if (step.visual != null) {
-    const {id,state,original} = step.visual
-    if (step.raw || step.rawEdited || !identifier(id) || !isObject(state) || Array.isArray(state) ||
-        !isObject(original) || Object.keys(original).length !== 3 ||
-        !['route','method','basis'].every(key=>text(original[key])))
-      throw new Error('专项设置与原文冲突或表单数据不完整')
-  }
-  if (site !== null && (!identifier(site?.o) || !identifier(site?.h) || site.o === site.h || step.originId === null)) {
-    throw new Error('项目中的去氢位点信息无效')
-  }
-  if (stable?.parentId !== step.id || !text(stable.route) || !text(stable.raw)) {
-    throw new Error('稳定性草稿无效或与步骤不匹配')
-  }
-  if (!isObject(settings)) throw new Error('缺少步骤设置')
-  for (const [key, preset] of Object.entries(defaults)) {
-    const value = settings[key]
-    if (value !== null && !(text(preset) ? text(value) : Number.isSafeInteger(value))) {
-      throw new Error('设置字段无效 ' + key)
-    }
-  }
-  validateMol(step.mol)
-}
-
-// 只拒绝格式损坏的项目。缺失来源或循环依赖仍应能打开、修正和保存。
-export function validateProject(project) {
-  if (![1,2].includes(project?.version) || !text(project.name) || !text(project.goal) ||
-      !Array.isArray(project.steps) || !project.steps.length || !Array.isArray(project.records)) {
-    throw new Error('项目格式或版本无效')
-  }
-  const ids = new Set()
-  for (const step of project.steps) {
-    validateStep(step)
-    if (ids.has(step.id)) throw new Error('项目中的步骤 ID 重复')
-    ids.add(step.id)
-  }
-  if ((project.version === 2) !== project.steps.some(step => step.visual != null))
-    throw new Error('专项设置与项目版本不一致，请核对项目文件')
-  if (!ids.has(project.activeId)) throw new Error('当前选中步骤不存在')
-  const records = new Set()
-  for (const record of project.records) {
-    if (!identifier(record?.id) || records.has(record.id) || !text(record.label) ||
-        !text(record.source) || !text(record.branch) || typeof record.active !== 'boolean') {
-      throw new Error('历史记录格式无效或 ID 重复')
-    }
-    records.add(record.id)
-  }
-  return project
 }
 
 function matchesOrigin(step, origin) {

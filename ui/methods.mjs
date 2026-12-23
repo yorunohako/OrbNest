@@ -168,6 +168,7 @@ const solvents = [
   ['n-Octanol','正辛醇'],['FormicAcid','甲酸'],['AceticAcid','乙酸'],['Formamide','甲酰胺'],
   ['Butanone','丁酮'],['CarbonDiSulfide','二硫化碳'],['Generic','自定义溶剂'],
 ]
+export {solvents as SOLVENTS}
 options(sol,'溶剂','SCRF',solvents.map(([solvent,label]) => ['Solvent=' + solvent,label]))
 options(sol,'读取溶剂附加段','SCRF','Read','选择 Generic 时自动加入 Read。应用后请在「专项设置」中补全参数。')
 flags(sol,'经验色散',['GD2','GD3','GD3BJ'].map(x => 'EmpiricalDispersion=' + x),'请核对所选泛函是否有对应参数，避免叠加已有的色散项。')

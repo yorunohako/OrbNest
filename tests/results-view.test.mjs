@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { importLogs, linkRecord, checkSteps } from '../ui/results-view.mjs'
 import { createProject, addBranches, editStep } from '../ui/flow.mjs'
-import { compareRecords } from '../ui/results.mjs'
+import { compareRecords, removeRecord, validateRecord } from '../ui/results.mjs'
 import { selectReference } from '../ui/thermo-view.mjs'
 
 // 合成的失败尝试，仅用于检查引用、文本边界及操作，不是实测输出。
@@ -73,6 +73,54 @@ function fixture(b, stable) {
 
 const examples = [fixture(false, false), fixture(true, false), fixture(false, true), fixture(true, true)]
 
+test('移除显式或自动选用的稳定性证据，要重新核对关联，原记录可供撤销', async () => {
+  for (const explicit of [false, true]) {
+    const records = await importLogs([], examples)
+    const [a, b, proof] = records
+    Object.assign(a, {branch:'A', active:true, review:'复核 A', thermoReference:true})
+    Object.assign(b, {branch:'B', active:true, review:'复核 B'})
+    if (explicit) {
+      a.stabilityId = proof.id
+      records.push({...proof, id:'another', source:'another.log'})
+    }
+    assert.ok(compareRecords(records).delta)
+    const original = structuredClone(records)
+    const {remaining, affected} = removeRecord(records, proof.id)
+    assert.equal(affected, 1)
+    assert.equal(remaining.some(r => r.id === proof.id), false)
+    assert.equal(remaining[0].stabilityId, '')
+    assert.equal(remaining[0].active, false)
+    assert.equal(remaining[0].thermoReference, undefined)
+    assert.equal(remaining[0].review, a.review)
+    assert.equal(remaining[1], b)
+    assert.equal(compareRecords(remaining).delta, null)
+    JSON.parse(JSON.stringify(remaining)).forEach(validateRecord)
+    assert.deepEqual(records, original)
+    assert.throws(() => removeRecord(remaining, proof.id), /找不到/)
+  }
+})
+
+test('删除续算源只解除直接引用，暂停依赖链选用，不删除后续日志或误删同名记录', async () => {
+  const [item] = await importLogs([], [sample])
+  const records = [item, {...item,id:'retry', restartOf:item.id}, {...item,id:'final', restartOf:'retry', active:true}]
+  const {remaining, affected} = removeRecord(records, item.id)
+  assert.equal(affected, 2)
+  assert.deepEqual(remaining.map(r=>[r.id,r.restartOf,r.active]), [['retry','',false],['final','retry',false]])
+  assert.equal(records[2].active, true)
+})
+
+test('移除另一分支专属的核验记录不影响当前有效位点，移除否定性证据不会自动放行', async () => {
+  const records = await importLogs([], examples)
+  Object.assign(records[0], {branch:'A', active:true, review:'复核 A'})
+  const other = {...records[2], id:'other', source:'other.log', branch:'无关分支'}
+  const all = [...records, other]
+  assert.equal(compareRecords(all).rows[0].state, 'eligible')
+  assert.equal(removeRecord(all,other.id).remaining[0],records[0])
+  other.stability = 'unstable'
+  assert.equal(compareRecords(all).rows[0].state, 'excluded')
+  assert.equal(removeRecord(all, other.id).remaining[0].active, false)
+})
+
 // 模拟额外的自定义位点、闭壳层母体和双重态氢参考，供离线 UI 核对三种量及其单位。
 function thermoExamples() {
   const stable = ' The wavefunction is stable under the perturbations considered.\n'
@@ -123,11 +171,11 @@ test('再导入相同原文重新解析科学字段，保留人工选用与关�
   }
 })
 
-function exampleBranch() {
+function exampleBranch(ids = ['C1','H2','O3','H4']) {
   const atoms = [['C',0,0],['H',1,0],['O',0,1.2],['H',0,2.2]]
-    .map(([element,x,y],i) => ({ id:element + (i+1), element, x, y, z:0 }))
-  const bonds = [['C1','H2'],['C1','O3'],['O3','H4']].map(([a,b]) => ({ a,b,order:1 }))
-  return addBranches(createProject('合成片段', { atoms, bonds }), [{o:'O3',h:'H4'}])
+    .map(([element,x,y],i) => ({ id:ids[i], element, x, y, z:0 }))
+  const bonds = [[0,1],[0,2],[2,3]].map(([a,b]) => ({ a:ids[a],b:ids[b],order:1 }))
+  return addBranches(createProject('合成片段', { atoms, bonds }), [{o:ids[2],h:ids[3]}])
 }
 
 test('关联步骤重建母体和位点，移除后撤销旧身份', async () => {
@@ -177,7 +225,7 @@ test('同分支选用另一个有效版本时只撤下旧版本，不改写历�
 })
 
 if (process.env.ORBNEST_BROWSER === '1') {
-  test('离线导入、追溯、确认和复核后导出，宽窄屏可用', async t => {
+  async function offlinePage(t) {
     const { chromium } = await import('playwright')
     const browser = await chromium.launch({ channel:'msedge', executablePath:process.env.EDGE_PATH, headless: true })
     t.after(() => browser.close())
@@ -188,8 +236,10 @@ if (process.env.ORBNEST_BROWSER === '1') {
     await page.route('**/*', route => {
       const file = new URL(route.request().url()).pathname.slice(1)
       if (!file) return route.fulfill({ contentType: 'text/html', body:
-        '<meta charset="utf-8"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="results.css"><style>body{margin:44px 0 0 210px}#root{height:calc(100vh - 44px)}</style><div id="root"></div>' })
-      if (!['results.mjs','results-view.mjs','thermo-view.mjs','results.css','style.css','molecule.mjs','flow.mjs','gjf.mjs','section-checks.mjs'].includes(file)) return route.abort()
+        '<meta charset="utf-8"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="results.css"><link rel="stylesheet" href="spin-view.css"><style>body{margin:44px 0 0 210px}#root{height:calc(100vh - 44px)}</style><div id="root"></div>' })
+      if (!['results.mjs','results-view.mjs','thermo-view.mjs','site-map.mjs','research-molecule.mjs','results.css','icons.mjs',
+        'navigation.mjs','navigation-feedback.mjs','gpu-scene.mjs',
+        'spin-view.css','style.css','molecule.mjs','flow.mjs','workspace-project.mjs','gjf.mjs','section-checks.mjs'].includes(file)) return route.abort()
       return route.fulfill({ path: fileURLToPath(new URL('../ui/' + file, import.meta.url)),
         contentType: file.endsWith('css') ? 'text/css' : 'text/javascript' })
     })
@@ -199,16 +249,30 @@ if (process.env.ORBNEST_BROWSER === '1') {
       const { restoreRecord } = await import('./results.mjs')
       window.openCount = 0
       window.drafts = []
+      window.checks = 0
+      window.changes = 0
       function draw(project) {
         window.project = project
         renderResults(document.querySelector('#root'), project, {
           openLogs: async opts => { window.openCount++; return opts?.folder ? files : window.toOpen || [] },
           onDraft: dirty => window.drafts.push(dirty),
-          onChange: draw,
+          onChange: next => { window.changes++; draw(next) },
           onGeometry: record => { window.copied = record },
           onResearch: record => { window.research = record },
-          checkSources: async records => records.map((r,i) =>
-            i === window.missing ? { ...r, available: false } : restoreRecord(r, files[i].text)),
+          checkSources: async records => {
+            window.checks++
+            if (window.failCheck) throw Error('核验服务不可用')
+            const checked = records.map(r => {
+              const i = files.findIndex(file => file.path === r.source)
+              const file = files[i] ?? window.toOpen?.find(file => file.path === r.source)
+              return !file || i === window.missing ? {...r, available:false} : restoreRecord(r, file.text)
+            })
+            if (window.holdNext) {
+              window.holdNext = false
+              await new Promise(resolve => { window.resumeCheck = resolve })
+            }
+            return checked
+          },
           exportText: async (name, text) => {
             if (window.failWrite) throw new Error('目标不可写')
             window.saved = { name, text }
@@ -231,12 +295,107 @@ if (process.env.ORBNEST_BROWSER === '1') {
       { ...examples[2], path: 'another/参照稳定性.log' },
       {path:'test/停止.log',text:examples[1].text.split(' Optimization completed.')[0]+' Optimization stopped.\n Error termination via Lnk1e'}])
     const button = name => page.getByRole('button', { name, exact: true })
+    return {page, button, errors}
+  }
+
+  test('返回结果页按原件重新核验，等待和缺件时不显示焓差，旧页回调不能改新页或产生撤销项', async t => {
+    const {page, button, errors} = await offlinePage(t)
+    await page.evaluate(inputs => window.drawThermo(inputs), thermoExamples())
+    const delta = page.locator('.r-delta strong')
+    assert.equal(await delta.innerText(), '+5.251')
+    const before = await page.evaluate(() => window.project)
+    await page.evaluate(() => { window.holdNext = true; window.draw(window.project) })
+    assert.equal(await page.getByText('+5.251', {exact:true}).count(), 0)
+    await page.evaluate(() => { window.missing = 3; window.draw(window.project) })
+    assert.equal(await delta.innerText(), '—')
+    await page.evaluate(() => window.resumeCheck())
+    assert.equal(await delta.innerText(), '—')
+    assert.match(await page.locator('.r-list tbody tr').nth(3).innerText(), /来源失效/)
+    assert.doesNotMatch(await page.locator('.r-thermo').innerText(), /5\.251/)
+    assert.deepEqual(await page.evaluate(() => window.project), before)
+    assert.deepEqual(await page.evaluate(() => [window.changes, window.checks, window.drafts]), [0,3,[]])
+    await page.evaluate(() => { window.missing = undefined; window.draw(window.project) })
+    assert.equal(await delta.innerText(), '+5.251')
+    await page.evaluate(() => { window.holdNext = true })
+    await button('确认选用').click()
+    assert.equal(await delta.isVisible(), false)
+    await page.evaluate(() => { window.draw({...window.project,records:[]}); window.resumeCheck() })
+    await page.getByText('尚未导入计算结果').waitFor()
+    assert.deepEqual(await page.evaluate(() => [window.changes, window.checks, window.drafts]), [0,5,[]])
+    await page.evaluate(inputs => window.drawThermo(inputs), thermoExamples())
+    await button('删除记录 · site.log').click()
+    await page.evaluate(() => { window.missing = 3 })
+    await button('删除记录').click()
+    await button('删除记录 · site.log').waitFor({state:'detached'})
+    assert.equal(await delta.innerText(), '—')
+    assert.equal(await page.locator(':focus').innerText(), 'test/参照.log')
+    assert.match(await page.getByRole('status').innerText(), /已移除/)
+    assert.equal(await page.evaluate(() => window.changes), 1)
+    assert.deepEqual(errors, [])
+  })
+
+  test('确认选用前重核全部原件，证据丢失或核验失败撤下对照，保留未提交的复核说明和证据选择', async t => {
+    const {page, button, errors} = await offlinePage(t)
+    await page.evaluate(inputs => window.drawThermo(inputs), thermoExamples())
+    await button('test/比较.log').click()
+    const id = await page.evaluate(() => window.project.records[3].id)
+    await page.getByLabel('稳定证据').selectOption(id)
+    const review = page.getByLabel('复核说明')
+    await review.fill('补充核验  ')
+    await page.evaluate(() => { window.missing = 3 })
+    await button('确认选用').click()
+    assert.equal(await page.locator('.r-delta strong').innerText(), '—')
+    assert.doesNotMatch(await page.locator('.r-thermo').innerText(), /5\.251/)
+    assert.match(await page.getByRole('status').innerText(), /稳定性证据/)
+    assert.match(await page.locator('.r-reason').innerText(), /稳定性证据/)
+    assert.match(await page.locator('.r-list tbody tr').nth(3).innerText(), /来源失效/)
+    assert.equal(await page.getByLabel('稳定证据').inputValue(), id)
+    assert.equal(await review.inputValue(), '补充核验  ')
+    assert.deepEqual(await page.evaluate(() => [window.changes, window.checks, window.drafts]), [0,2,[true]])
+    await page.evaluate(() => { window.failCheck = true; window.missing = undefined })
+    await button('确认选用').click()
+    assert.match(await page.getByRole('status').innerText(), /核验服务不可用/)
+    assert.equal(await page.locator('.r-delta strong').innerText(), '—')
+    assert.equal(await review.inputValue(), '补充核验  ')
+    await page.evaluate(() => { window.failCheck = false })
+    await button('确认选用').click()
+    assert.equal(await page.locator('.r-delta strong').innerText(), '+5.251')
+    assert.deepEqual(await page.evaluate(() => [window.changes, window.drafts, window.project.records[1].review]),
+      [1,[true,false],'补充核验'])
+    await page.evaluate(() => { window.missing = 3; window.draw(window.project) })
+    assert.equal(await page.locator('.r-delta strong').innerText(), '—')
+    assert.equal(await page.evaluate(() => window.changes), 1)
+    await button('导出 CSV').click()
+    assert.doesNotMatch(await page.evaluate(() => window.saved.text), /5\.251/)
+    assert.deepEqual(errors, [])
+  })
+
+  test('频率含无效值、缺项或多项时，列表和详情与对照资格一致，不能标为无虚频', async t => {
+    const {page, errors} = await offlinePage(t)
+    for (const values of ['***** 220 310', '***** 110 220 310', '110 220', '110 220 310 400', '-110 220', '']) {
+      const inputs = thermoExamples()
+      inputs[0] = {...inputs[0], text:inputs[0].text.replace('11.23 220.58 3031.490', values)}
+      await page.evaluate(inputs => window.drawThermo(inputs), inputs)
+      assert.equal(await page.locator('.r-delta strong').innerText(), '—')
+      const reason = await page.locator('.r-reason').innerText()
+      assert.match(reason, /频率/)
+      for (const node of [page.locator('.r-list tbody tr').first(),page.locator('.r-evidence summary').first()]) {
+        const label = await node.innerText()
+        assert.doesNotMatch(label, /无虚频/, values)
+        assert.ok(label.includes(reason), label)
+      }
+    }
+    assert.deepEqual(errors, [])
+  })
+
+  test('离线导入、追溯、确认和复核后导出，宽窄屏可用', async t => {
+    const {page, button, errors} = await offlinePage(t)
     assert.ok(await button('导出 CSV').isDisabled())
     await button('导入日志').click()
     await button('导入目录').click()
     await page.getByLabel('复核说明').fill('尚未提交')
     assert.deepEqual(await page.evaluate(() => window.drafts), [true])
-    for (const action of ['导入目录','导入日志','导出 CSV','test/比较.log','从末态建副本','科研分析']) {
+    for (const action of ['导入目录','导入日志','导出 CSV','test/比较.log','从末态建副本','科研分析','删除记录 · test/比较.log']) {
       await button(action).click()
       assert.match(await page.getByRole('status').innerText(), /保存关联.*放弃/)
       assert.equal(await page.getByLabel('复核说明').inputValue(), '尚未提交')
@@ -349,7 +508,10 @@ if (process.env.ORBNEST_BROWSER === '1') {
       steps[1].settings.basis = 'STO-3G'
       window.project.records[0].stepId = steps[1].id
       window.draw(window.project)
-    }, exampleBranch().steps)
+    }, exampleBranch(['C1','H2','O_123456789abc','H_123456789abc']).steps)
+    const choices = await page.getByLabel('项目步骤').innerText()
+    assert.match(choices, /O3–H4/)
+    assert.doesNotMatch(choices, /_123456789abc/)
     assert.equal(await page.getByText('+5.251', { exact: true }).count(), 0)
     await button('导出 CSV').click()
     assert.match(await page.evaluate(() => window.saved.text), /基组不一致/)
@@ -417,6 +579,38 @@ if (process.env.ORBNEST_BROWSER === '1') {
     await button('导出 CSV').click()
     assert.deepEqual(await energyRow(0),['—','—','—'])
     assert.match(await page.locator('.r-thermo').innerText(),/未通过核验/)
+    const list = page.locator('.r-list')
+    const remove = button('删除记录 · test/比较.log')
+    const before = await page.evaluate(() => window.project)
+    assert.ok(await remove.evaluate(button => {
+      const list = button.closest('.r-list')
+      list.scrollLeft = 0
+      return button.getBoundingClientRect().right <= list.getBoundingClientRect().right
+    }))
+    await remove.focus()
+    await page.keyboard.press('Enter')
+    assert.equal(await page.locator(':focus').innerText(), '取消')
+    assert.match(await page.getByRole('dialog').innerText(), /保留.*原始日志.*任务/)
+    await page.keyboard.press('Escape')
+    await page.getByRole('dialog').waitFor({state:'detached'})
+    assert.ok(await remove.evaluate(el => document.activeElement === el))
+    assert.deepEqual(await page.evaluate(()=>window.project), before)
+    await remove.click()
+    await button('取消').click()
+    await page.getByRole('dialog').waitFor({state:'detached'})
+    assert.deepEqual(await page.evaluate(()=>window.project), before)
+    await button('test/比较.log').click()
+    await remove.click()
+    await button('删除记录').click()
+    await remove.waitFor({state:'detached'})
+    assert.equal(await list.locator('tbody tr').count(), before.records.length - 1)
+    assert.equal(await list.locator('[aria-selected=true]').getAttribute('data-id'), before.records[2].id)
+    await page.evaluate(() => window.draw({...window.project, records:window.project.records.slice(-1)}))
+    await list.getByRole('button',{name:/^删除记录 ·/}).click()
+    await button('删除记录').click()
+    await page.getByText('尚未导入计算结果').waitFor()
+    assert.ok(await button('导出 CSV').isDisabled())
+    assert.equal(await page.evaluate(()=>window.project.records.length), 0)
     assert.deepEqual(errors, [])
   })
 }

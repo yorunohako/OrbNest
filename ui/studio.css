@@ -1,0 +1,292 @@
+/* Reserve the toolbar and readout space so the whole projected surface is pickable. */
+#work.studio-on #model {
+  container: studio / inline-size;
+  --studio-pad: clamp(12px, 1.5vw, 24px);
+  --studio-hairline: #181d261a;
+  --studio-shadow: 0 2px 5px #18223207, 0 1px 2px #19202a05, inset 0 1px #ffffffd9;
+}
+.studio-on .model-head {
+  align-items: center;
+  padding: 17px var(--studio-pad) 12px;
+  gap: 8px;
+}
+.studio-on .model-head > :first-child { flex: 1 }
+.studio-on #modelName { font-size: 20px; line-height: 1.28; letter-spacing: -.4px }
+.studio-on #formula { margin-top: 4px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
+.studio-head,
+.studio-strip,
+.studio-views,
+.studio-readout,
+.studio-context,
+.studio-line,
+.studio-panel-title,
+.studio-effects {
+  display: flex;
+  align-items: center;
+}
+.studio-head { flex: none; gap: 3px; color: #45484d }
+.studio-head button { padding: 7px; border-radius: 8px }
+.studio-head button svg { width: 18px; height: 18px }
+.studio-head #importBtn { margin-right: 4px; padding: 6px 9px; gap: 5px; box-shadow: var(--studio-shadow) }
+.studio-head #importBtn svg { width: 16px; height: 16px }
+.studio-head [aria-expanded=true] { background: #1a1b200e; color: var(--ink) }
+.studio-strip {
+  flex: none;
+  justify-content: space-between;
+  margin: 0 var(--studio-pad) 10px;
+  gap: 6px;
+  color: #373b40;
+  font-size: 12.5px;
+}
+.studio-strip .toolbox, .studio-strip .studio-views {
+  position: static;
+  display: flex;
+  align-items: center;
+  padding: 3px;
+  gap: 2px;
+  background: linear-gradient(#fafbfc, #f4f5f6);
+  border: 1px solid var(--studio-hairline);
+  box-shadow: var(--studio-shadow);
+  border-radius: 12px;
+}
+.studio-strip button, .studio-strip #camera, .studio-strip #element {
+  width: 32px;
+  height: 30px;
+  gap: 5px;
+  padding: 0;
+  border-radius: 8px;
+}
+.studio-strip .studio-views button { width: auto; padding-inline: 9px }
+.studio-strip button svg { width: 17px; height: 17px }
+.studio-strip #camera {
+  position: static;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+.studio-strip #element {
+  font-weight: 600;
+  font-size: 13px;
+  background: #fff;
+  border: 1px solid var(--studio-hairline);
+}
+.studio-strip button:hover:enabled, .studio-strip #camera:hover, .studio-strip #element:hover { background: #1d20280e }
+.studio-strip .studio-views [aria-expanded=true] { background: white; box-shadow: 0 1px 4px #25292f24 }
+.studio-strip .toolbox :is(.selected,[aria-pressed=true]):enabled {
+  color: white;
+  background: linear-gradient(#383a3d,#222429);
+  box-shadow: 0 1px 3px #15181f26;
+}
+
+/* A single non-modal popover stays attached to the invoking button. */
+.studio-panel {
+  position: absolute;
+  z-index: 12;
+  top: var(--studio-top);
+  right: var(--studio-pad);
+  max-width: calc(100% - 16px);
+  max-height: calc(100% - var(--studio-top) - 8px);
+  width: 166px;
+  padding: 5px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid #22262d20;
+  border-radius: 14px;
+  background: #fcfcfced;
+  backdrop-filter: blur(25px) saturate(145%);
+  box-shadow: 0 14px 36px #141b2721, 0 2px 7px #161b240b, inset 0 1px #fff;
+  font-size: 13px;
+  animation: studio-pop 120ms ease-out;
+}
+.studio-panel > button { width: 100%; justify-content: flex-start; gap: 10px; padding: 8px 10px }
+.studio-view { width: 190px }
+.studio-view .studio-separator { border-top: 1px solid var(--line); margin: 4px 8px }
+.studio-navigation-guide { display:grid; gap:3px; border-top:1px solid var(--line); padding:10px 4px 6px; margin:4px 6px 0; color:var(--muted); font-size:12px; line-height:1.45 }
+.studio-display { width: 296px; padding: 13px 14px 12px }
+.studio-panel-title { justify-content: space-between; margin: 0 1px 12px; font-size: 14px }
+.studio-panel-title small { color: var(--muted); font-size: 11px }
+.studio-line { gap: 9px; margin: 9px 0 }
+.studio-line b { font-size: 12.5px; color: #4c5056; font-weight: 500; flex: none }
+.studio-choices {
+  flex: 1;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9px;
+  background: #242a340e;
+}
+.studio-choices button { flex: auto; padding: 5px 6px; border-radius: 7px; font-size: 12px }
+.studio-choices button[aria-pressed=true] { background: white; box-shadow: 0 1px 4px #20253122; font-weight: 600 }
+.studio-effects { justify-content: space-between; padding-block: 4px 12px; border-bottom: 1px solid var(--studio-hairline) }
+.studio-effects label { display: flex; align-items: center; gap: 7px; font-size: 12.5px; cursor: pointer }
+.studio-effects input {
+  appearance: none;
+  margin: 0;
+  width: 28px;
+  height: 17px;
+  padding: 2px;
+  border: none;
+  background: #d4d5d9;
+  border-radius: 10px;
+  cursor: pointer;
+}
+.studio-effects input:checked { background: #282a2f }
+.studio-effects input::before {
+  content: "";
+  display: block;
+  background: white;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  box-shadow: 0 1px 3px #22242b38;
+  transition: transform .14s ease-out;
+}
+.studio-effects input:checked::before { transform: translateX(11px) }
+.studio-color { margin-bottom: 0; gap: 8px }
+.studio-color select { flex: 1; font-size: 13px; padding: 5px 8px }
+.studio-color input { padding: 3px; width: 34px; height: 28px; cursor: pointer }
+.studio-color input::-webkit-color-swatch-wrapper { padding: 0 }
+.studio-color input::-webkit-color-swatch { border: 1px solid #0001; border-radius: 5px }
+.studio-color button { padding: 6px; color: #474c54; font-size: 12px }
+
+/* The fixed readout also serves as a dock if no safe floating position exists. */
+.studio-readout {
+  position: relative;
+  flex: none;
+  height: 40px;
+  padding-inline: var(--studio-pad);
+  justify-content: space-between;
+  gap: 8px;
+}
+.studio-readout #engine, .studio-readout #picked {
+  position: static;
+  min-width: 0;
+  padding-inline: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: none;
+}
+.studio-readout #picked { margin-left: auto }
+.studio-readout.is-docked #picked { display: none }
+.studio-context {
+  position: absolute;
+  z-index: 6;
+  width: max-content;
+  padding: 3px;
+  gap: 2px;
+  font-size: 12px;
+  color: #23252a;
+  background: #fffffff0;
+  backdrop-filter: blur(18px) saturate(145%);
+  border: 1px solid #11182421;
+  box-shadow: 0 4px 15px #1a21301c, 0 1px 4px #1518210b;
+  border-radius: 12px;
+}
+.is-docked .studio-context {
+  position: static;
+  margin-left: auto;
+  background: #f6f7f8;
+  box-shadow: none;
+}
+.studio-count {
+  margin: 0 3px 0 7px;
+  padding-right: 10px;
+  line-height: 16px;
+  white-space: nowrap;
+  border-right: 1px solid #21273322;
+  font-weight: 550;
+}
+.studio-context button { gap: 4px; padding: 5px 7px; height: 27px }
+.studio-context button svg { width: 15px; height: 15px }
+.studio-context :is(#erase,[data-studio=delete]):enabled:hover { background: #bb2c2110; color: #aa2e26 }
+.studio-on #stage:has(.selection-layer [data-preview=true]:not([hidden])) + .studio-readout .studio-context {
+  visibility: hidden;
+}
+/* Keep the selection layer's live announcement even when the count is on the bar. */
+.studio-on #model:has(.studio-context:not([hidden])) .selection-layer > [data-preview=false] {
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+}
+
+/* Retain the original panel nodes, active inputs and saved splitter widths. */
+#work.studio-collapsed:not(.build) { grid-template-columns: minmax(0,1fr) var(--steps) }
+#work.studio-collapsed .steps-h { left: calc(100% - var(--steps)) }
+#work.studio-collapsed :is(#panel,.params-h,#sideTabs), #work.studio-collapsed.build > #builder { display: none }
+#work.studio-collapsed.build { grid-template-columns: minmax(0,1fr) }
+@media (max-width:1080px) {
+  #work.studio-on:not(.build) #stepList {
+    display: flex;
+    gap: 7px;
+    flex: none;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 3px 5px 7px;
+    scroll-snap-type: x proximity;
+    overscroll-behavior: contain;
+  }
+  #work.studio-on #stepList .step { flex: 0 0 min(94%,228px); min-width: 0; margin: 0; scroll-snap-align: start }
+  #work.studio-on #stepList .reorder { display: flex }
+  #work.studio-on #stepList .reorder button { height: 26px }
+  #work.studio-on #stepList .reorder svg { transform: rotate(-90deg) }
+  #work.studio-on #steps { overflow-y: auto }
+  #work.studio-collapsed:not(.build) {
+    grid-template-columns: minmax(0,1fr);
+    grid-template-rows: minmax(0,1fr) auto;
+  }
+  #work.studio-collapsed:not(.build) #model { grid-row: 1 }
+  #work.studio-collapsed:not(.build) #steps {
+    display: grid;
+    grid-template-columns: auto minmax(0,1fr);
+    grid-template-rows: auto auto;
+    gap: 4px 16px;
+    padding: 7px 14px;
+    border-top: 1px solid var(--line);
+  }
+  #work.studio-collapsed #stepList { grid-column: 2; grid-row: 1 / span 2 }
+  #work.studio-collapsed #steps .action-row button { padding: 3px 5px; font-size: 12px }
+  #work.studio-collapsed #linkage { display: none }
+}
+@container studio (max-width:525px) {
+  .studio-strip .studio-views button span { display: none }
+  .studio-strip .studio-views button { width: 32px; padding: 0 }
+  .studio-on .model-head {
+    display: grid;
+    grid-template-columns: minmax(0,1fr) auto;
+    row-gap: 0;
+  }
+  .studio-on .model-head > :first-child { display: contents }
+  .studio-on #formula { grid-column: 1 / -1; grid-row: 2 }
+  .studio-head { grid-column: 2; grid-row: 1 }
+}
+@container studio (max-width:410px) {
+  .studio-strip { margin-inline: 9px }
+  .studio-strip button, .studio-strip .studio-views button, .studio-strip #camera, .studio-strip #element { width: 29px }
+  .studio-on .model-head { padding-inline: 12px }
+  .studio-head #importBtn { padding-inline: 6px }
+  .studio-head #importBtn svg { display: none }
+}
+@container studio (max-width:355px) {
+  .studio-strip { flex-wrap: wrap }
+}
+@media (max-height:720px) {
+  .studio-on .model-head { padding-block: 11px 8px }
+  .studio-on #formula { margin-top: 1px }
+  .studio-strip { margin-bottom: 5px }
+  .studio-readout { height: 36px }
+  .studio-on #siteBox { margin-block: 0 10px; max-height: 32% }
+}
+@media (prefers-reduced-motion:no-preference) {
+  @keyframes studio-pop { from { opacity: 0; transform: translateY(-3px) } }
+}
+@media (forced-colors:active) {
+  .studio-effects input { appearance: auto }
+  .studio-effects input::before { display: none }
+  .studio-on #model button[aria-pressed=true] { outline: 1px solid Highlight }
+}

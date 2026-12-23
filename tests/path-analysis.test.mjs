@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {analyzePath, parsePathLog} from '../ui/path-analysis.mjs'
+import {analyzePath, analyzeRetries, parsePathLog} from '../ui/path-analysis.mjs'
 
 const normal = ' Normal termination of Gaussian 16'
 const error = ' Error termination via Lnk1e'
@@ -119,4 +119,143 @@ test('逐方向对照 TS 与端点输入，拒绝错配或将上限视为收敛'
     {forward:parsePathLog(irc(arm('FORWARD',1.1,true)))},{ts:parsePathLog(stationary(true,1.2,10))},
     {ts:parsePathLog(stationary(true,1.2).replace('HF','B3LYP'))}])
     assert.equal(analyzePath({...inputs,...diff}).verified,false)
+})
+
+// Opt 正常结束后，Gaussian 在内部频率段中断。优化末态可追溯，频率仍无结论。
+function interrupted(input,output) {
+  return [header('Opt Freq'),table(input),scf(-1.1),table(output),scf(-1.2),
+    ' Optimization completed.',table(output),normal,' Link1: Proceeding to internal job step number 2',
+    header('Freq Geom=AllCheck'),table(output),scf(-1.2)].join('\n')
+}
+const recovery = () => ({
+  ts:parsePathLog(stationary(true,1.2),'ts'),
+  forward:parsePathLog(irc(arm('FORWARD',1.1)),'forward'),
+  reverse:parsePathLog(irc(arm('REVERSE',0.8)),'reverse'),
+  forwardHistory:[parsePathLog(interrupted(1.1,1.3),'first')],
+  forwardEnd:parsePathLog(stationary(false,1.3),'final'),
+  reverseEnd:parsePathLog(stationary(false,0.8),'reverse-end'),
+})
+const checked = (result,name) => result.checks.find(c=>c.label===name)
+
+test('IRC 与初次输入、已收敛优化末态与重试输入分别核对，保留来源、行号和最大间距差', () => {
+  const logs=recovery()
+  const direct=analyzePath({...logs,forwardHistory:[]})
+  assert.equal(direct.verified,false)
+  assert.match(checked(direct,'正向末点与端点优化输入').detail,/最大原子间距差 0\.2 Å/)
+  const result=analyzePath(logs)
+  assert.equal(result.verified,true,JSON.stringify(result.checks))
+  const line=logs.forward.paths[0].endpoint.geometryLine
+  assert.match(checked(result,'正向末点与端点优化输入').detail,
+    new RegExp('forward.*第 '+line+' 行.*first.*第 4 行.*最大原子间距差 0 Å'))
+  assert.match(checked(result,'正向重试 1 输入').detail,/first.*第 23 行.*第 22 行.*final.*第 4 行.*最大原子间距差 0 Å/)
+  assert.match(checked(result,'正向重试 1 计算条件').detail,/first.*第 1 行.*final.*第 1 行/)
+  assert.match(checked(result,'正向重试 1 输入').detail,/中断/)
+  assert.equal(analyzePath({...logs,forwardEnd:logs.forwardHistory[0],forwardHistory:[]}).verified,false)
+})
+
+test('两方向多次中断的每段都须匹配，末点衔接不代替 IRC 步数和收敛判定', () => {
+  const logs=recovery()
+  logs.forwardHistory.push(parsePathLog(interrupted(1.3,1.4),'middle'))
+  logs.forwardEnd=parsePathLog(stationary(false,1.4),'last')
+  logs.reverseHistory=[parsePathLog(interrupted(.8,.7),'other')]
+  logs.reverseEnd=parsePathLog(stationary(false,.7),'other-last')
+  const result=analyzePath(logs)
+  assert.equal(result.verified,true)
+  assert.equal(checked(result,'正向重试 2 输入').ok,true)
+  assert.equal(checked(result,'逆向重试 1 输入').ok,true)
+  assert.equal(checked(result,'逆向 IRC 步数上限').ok,true)
+  const forward=parsePathLog(irc(arm('FORWARD',1.1,true)),'limited')
+  const limited=analyzePath({...logs,forward})
+  assert.deepEqual(limited.checks.filter(c=>!c.ok).map(c=>c.label),['正向 IRC 收敛','正向 IRC 步数上限'])
+  const limit=forward.paths[0].evidence.limit.line
+  assert.match(checked(limited,'正向 IRC 步数上限').detail,new RegExp('limited.*第 '+limit+' 行'))
+  assert.equal(limited.verified,false)
+  const wrong=parsePathLog(interrupted(1.31,1.4).replaceAll('3-21G','6-31G'),'wrong')
+  const mismatch=analyzePath({...logs,forwardHistory:[logs.forwardHistory[0],wrong]})
+  assert.equal(checked(mismatch,'正向重试 1 输入').ok,false)
+  assert.equal(checked(mismatch,'正向重试 2 输入').ok,true)
+  for (const n of [1,2]) assert.equal(checked(mismatch,'正向重试 '+n+' 计算条件').ok,false)
+  assert.equal(mismatch.verified,false)
+})
+
+test('缺段、重复、跨作业、未收敛、报错或无可信 SCF 的尝试不能接续', () => {
+  const logs=recovery()
+  const gap=analyzePath({...logs,forwardHistory:[null],forwardEnd:parsePathLog(stationary(false,1.1))})
+  for (const name of ['正向末点与端点优化输入','正向重试 1 输入','正向端点计算条件','正向重试 1 计算条件'])
+    assert.equal(checked(gap,name).ok,null)
+  const text=interrupted(1.1,1.3)
+  for (const bad of [text.replace('Optimization completed','Optimization stopped'),
+    text.replace(normal,' Optimization stopped.\n'+normal),text+'\n'+error,
+    text.replace('Link1: Proceeding to internal job step number 2','Entering Gaussian System'),
+    text.replace(scf(-1.2),''),text.replace(table(1.3),table(1.2)),
+    text.replace('Freq Geom=AllCheck','Freq Geom=AllCheck SCRF=Water'),
+    text.replace(table(1.1),scf(-1.1)+'\n'+table(1.1))]) {
+    const result=analyzePath({...logs,forwardHistory:[parsePathLog(bad,'failed')]})
+    assert.equal(result.verified,false,bad)
+  }
+  const same=parsePathLog(interrupted(1.1,1.1),'same')
+  for (const duplicate of [same,parsePathLog(interrupted(1.1,1.1),'SAME')]) {
+    const result=analyzePath({...logs,forwardHistory:[same,duplicate,...logs.forwardHistory]})
+    assert.equal(result.verified,false)
+    assert.match(checked(result,'正向重试 1 输入').detail,/重复/)
+  }
+})
+
+test('普通优化作业单独核对衔接，最终作业没有频率也能核对输入', () => {
+  const initial=parsePathLog(interrupted(1.1,1.3),'initial')
+  const final=parsePathLog([header('Opt'),table(1.3),scf(-1.2)].join('\n'),'final')
+  const report=analyzeRetries([initial,final])
+  assert.equal(report.verified,true)
+  assert.deepEqual(report.checks.map(c=>c.label),['重试 1 输入','重试 1 计算条件'])
+  assert.match(report.checks[0].detail,/initial.*final.*最大原子间距差 0 Å/)
+  for (const logs of [[],[initial],[initial,null,final],[initial,initial],[final,initial]])
+    assert.equal(analyzeRetries(logs).verified,false)
+})
+
+test('过渡态优化之间可核对重试输入，不能混用普通优化或替代路径端点', () => {
+  const logs=recovery()
+  const ts=parsePathLog(interrupted(1.1,1.3).replace('Opt Freq','Opt=TS Freq'),'ts-initial')
+  const retry=parsePathLog(stationary(true,1.3),'ts-retry')
+  assert.equal(analyzeRetries([ts,retry]).verified,true)
+  assert.equal(analyzeRetries([ts,logs.forwardEnd]).verified,false)
+  assert.equal(analyzeRetries([...logs.forwardHistory,retry]).verified,false)
+  assert.equal(analyzePath({...logs,forwardHistory:[ts]}).verified,false)
+})
+
+test('内部频率段的溶剂矛盾时不把第二段坐标、路由当作第一段证据', () => {
+  const logs=recovery()
+  const conflict=parsePathLog(interrupted(1.1,1.3).replace('Geom=AllCheck','Geom=AllCheck SCRF=Water'),'mixed')
+  const result=analyzePath({...logs,forwardHistory:[conflict]})
+  for (const name of ['正向末点与端点优化输入','正向重试 1 输入','正向端点计算条件','正向重试 1 计算条件']) {
+    const check=checked(result,name)
+    assert.equal(check.ok,null)
+    assert.match(check.detail,/多步计算/)
+    assert.doesNotMatch(check.detail,/mixed 第 1 段|最大原子间距差/)
+  }
+  assert.equal(result.verified,false)
+})
+
+test('正式衔接遍历所有原子对，报告最大差而非第一个超差值', () => {
+  const third=(r,z)=>table(r).replace(/ -------$/,' 3 1 0 0 0 '+z+'\n -------')
+  const initial=parsePathLog([header('Opt'),third(1,3),scf(-1.1),' Optimization completed.',normal].join('\n'))
+  const retry=parsePathLog([header('Opt'),third(1.1,4),scf(-1.1)].join('\n'))
+  const result=analyzeRetries([initial,retry])
+  assert.equal(result.checks[0].ok,false)
+  assert.match(result.checks[0].detail,/最大原子间距差 1 Å/)
+})
+
+test('只有唯一已接受的中途结构吻合才提示步号，来源仍待核实', () => {
+  const step=(i,r)=>[table(r),scf(-1.1),' Step number '+i,' Step accepted.'].join('\n')
+  const text=[header('Opt'),step(1,1.1),step(2,1.3),step(3,1.4)].join('\n')
+  const {forwardEnd}=recovery()
+  const assess=body=>analyzeRetries([parsePathLog(body,'pending'),forwardEnd],'优化')
+  const report=assess(text)
+  assert.equal(report.verified,false)
+  assert.equal(report.checks[0].ok,null)
+  assert.match(report.checks[0].detail,/与第 2 步（第 15 行）一致，恢复来源待核实/)
+  for (const bad of [text+'\n'+step(4,1.3),text.replace(step(2,1.3),step(2,1.3).replace('accepted','rejected')),
+    text+'\n --Link1--\n'+text]) {
+    assert.equal(assess(bad).verified,false)
+    assert.doesNotMatch(assess(bad).checks[0].detail,/一致，恢复来源待核实/)
+  }
 })

@@ -1,11 +1,12 @@
 import * as desktop from './desktop.mjs'
 import { icon } from './icons.mjs'
 import { sourceLabel } from './results.mjs'
+import { sameAtoms } from './grid-mesh.mjs'
 
 const sections = [
-  ['spin','原子自旋',()=>import('./spin-view.mjs')],
+  ['spin','电荷与自旋',()=>import('./spin-view.mjs')],
   ['grid','电子等值面',()=>import('./grid-view.mjs')],
-  ['path','反应路径',()=>import('./path-view.mjs')],
+  ['path','振动与轨迹',()=>import('./path-view.mjs')],
   ['energy','能量剖面',()=>import('./energy-view.mjs')],
   ['interaction','相互作用',()=>import('./interaction-view.mjs')]
 ]
@@ -15,7 +16,7 @@ function verifyBatch(files) {
   for (const f of files) {
     count += new TextEncoder().encode(f.text).byteLength
     if (files.length > 256 || count > maxBytes)
-      throw new Error('科研分析每批最多载入 256 份、128 MiB 日志，请减少数量。')
+      throw new Error('科研分析每批最多载入 256 份、128 MB 日志，请减少数量。')
   }
 }
 
@@ -23,6 +24,10 @@ function verifyBatch(files) {
 // authorized through the desktop and checked against their original digest on entry.
 export function createResearch() {
   let section = 'spin', batch = [], selected = '', cleanup, epoch = 0
+  // The mounted grid and this slot take turns owning one in-memory import.
+  // Do not attach file contents or view settings to the project or undo stack.
+  const gridSession = {current:null}
+  const poses = new WeakMap()
   function hide(){
     ++epoch
     cleanup?.()
@@ -33,9 +38,19 @@ export function createResearch() {
     section = 'spin'
     batch = []
     selected = ''
+    gridSession.current = null
   }
-  function show(root,{project,step,notify,record,goResults}) {
+  function show(root,{project,step,notify,record,goResults,camera,onCamera,exportImage}) {
     hide()
+    const records = project.records
+    // Keep direct, session-only imports. Project logs follow the records in
+    // the active document, including removals, undo and changed associations.
+    // Never restore cached project logs solely on the strength of a previous
+    // available flag. Keep only the view pose pending fresh file verification.
+    const priorPoses=new Map()
+    for (const f of batch) if(f.record && poses.has(f))
+      priorPoses.set(f.record.id,{digest:f.record.digest,pose:poses.get(f)})
+    batch = batch.filter(f=>!f.record)
     if (record) {
       section = /\b(?:IRC|TS|QST[23])\b/i.test(record.route) ? 'path' : 'spin'
       selected = record.source
@@ -55,7 +70,6 @@ export function createResearch() {
     root.scrollTop=0
     const $ = s=>scope.querySelector(s)
     const select = $('#rFile'), data = $('.science-source'), info=$('.science-info'), body=$('.science-body')
-    const records = project.records
     const live = key => key===epoch && scope.isConnected
     const busy = value => {
       for (const c of scope.querySelectorAll('.science-head button,.science-source button,.science-source select')) c.disabled=value
@@ -102,8 +116,27 @@ export function createResearch() {
       try {
         const api=await sections.find(([id])=>id===section)[2]()
         if(!live(key)) return
-        const dispose=await api.mount(host,{file,files:batch,record:file?.record ?? null,mol:step.mol,
-          exportText:desktop.saveText,saveImage:desktop.saveImage,notify})
+        const shared = {camera,onCamera:next=>{
+          if (!live(key)) return
+          camera={...camera,...next}
+          onCamera?.(camera)
+        }}
+        function cameraFor(atoms,source=file) {
+          // Gaussian's standard orientation can move the origin even for a
+          // linked step. Only reuse a pivot in the exact same coordinate frame.
+          const linked = !source || (source.record?.stepId===step.id && !source.record.stepIssue)
+          if (linked && sameAtoms(atoms,step.mol.atoms,1e-5)) return {...shared,camera}
+          if (!source) return {}
+          const cached=poses.get(source)
+          const angles = linked && camera ? {yaw:camera.yaw,pitch:camera.pitch,roll:camera.roll} : undefined
+          const local = cached && sameAtoms(atoms,cached.atoms,1e-5) ? cached.camera : angles
+          return {camera:local,onCamera:next=>{
+            if (live(key)) poses.set(source,{atoms,camera:next})
+          }}
+        }
+        const dispose=api.mount(host,{file,files:batch,record:file?.record ?? null,mol:step.mol,
+          exportText:desktop.saveText,saveImage:desktop.saveImage,exportImage,notify,
+          ...(section==='grid' ? {...shared,gridSession} : {cameraFor})})
         if (typeof dispose==='function') {
           if (live(key)) cleanup=dispose
           else dispose()
@@ -152,6 +185,14 @@ export function createResearch() {
         if (!merged.size) throw new Error('未读到有效的日志内容。')
         const next=Array.from(merged.values())
         verifyBatch(next)
+        if (projectMode) {
+          const previous=new Map(batch.filter(f=>f.record).map(f=>[f.record.id,f]))
+          for(const f of next){
+            const old=previous.get(f.record.id)
+            if(old && old.record.digest===f.record.digest && poses.has(old)) poses.set(f,poses.get(old))
+            else if(priorPoses.get(f.record.id)?.digest===f.record.digest) poses.set(f,priorPoses.get(f.record.id).pose)
+          }
+        }
         batch=next
         if (!projectMode) selected=batch[0].path
         await render()
@@ -160,7 +201,14 @@ export function createResearch() {
     }
     for(const tab of scope.querySelectorAll('[data-r-tab]')) tab.onclick=()=>{
       if (section===tab.dataset.rTab) return
+      const fromGrid=section==='grid'
       section=tab.dataset.rTab
+      if (fromGrid && !batch.length && records.length) {
+        hide()
+        body.replaceChildren()
+        refresh()
+        return read(true)
+      }
       render()
     }
     select.onchange=()=>{selected=batch[Number(select.value)]?.path;render()}

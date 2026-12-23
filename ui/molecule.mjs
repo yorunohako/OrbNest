@@ -18,6 +18,18 @@ function atomIndex(atoms) {
   return byId
 }
 
+// 显示标签沿用导入编号。手绘和预设原子的内部 ID 随机，按母体顺序简写。
+// 返回项只含当前结构，顺序与本步坐标一致。删除氢后仍使用原来的消歧标记。
+export function atomLabels(mol, originMol) {
+  const order = new Map((originMol ?? mol).atoms.map(({id},i) => [id,i+1]))
+  return new Map(mol.atoms.map(({id,element}) => {
+    if (!/^[A-Z][a-z]?_[0-9a-f]{12}$/.test(id) || !order.has(id)) return [id,id]
+    const n = order.get(id)
+    const short = element + n
+    return [id,order.has(short) ? element + '·' + n : short]
+  }))
+}
+
 export function validateMol(mol) {
   const byId = atomIndex(mol?.atoms)
   if (!Array.isArray(mol.bonds)) throw new Error('缺少化学键列表')

@@ -59,7 +59,7 @@
 #builder .bc-list-info, #builder .bc-pager { justify-content:space-between; margin:7px 0 }
 #builder .bc-list-info button { padding-right:0 }
 #builder .bc-grid {
-  display:grid; grid-template-columns:30px minmax(0,1.1fr) repeat(3,minmax(0,1fr)); gap:4px; width:100%;
+  display:grid; grid-template-columns:28px minmax(0,1fr) 32px repeat(3,minmax(0,1.1fr)); gap:3px; width:100%;
   padding:7px 4px; text-align:right; font-size:12px; line-height:1.5;
 }
 #builder .bc-columns { color:var(--muted); background:#f2f2f1; position:sticky; top:0; border-bottom:1px solid var(--line); z-index:1 }
@@ -83,10 +83,13 @@
 @media(max-height:680px) {
   #builder .bc-brief { display:inline }
   #builder .bc-extended { display:none }
-  #builder [data-view=build] .bc-part { padding-block:7px }
+  #builder [data-view=build] .bc-part { padding-block:5px }
   #builder [data-view=build] .bc-row+* { margin-top:5px }
   #builder [data-view=build] button { padding-block:4px }
   #builder .bc-frags { row-gap:4px }
+  #builder [data-view=build] .bc-frags button { gap:0; padding-block:2px; line-height:1.35 }
+  #builder .bc-frags span { height:16px; font-size:12px }
+  #builder .bc-frags svg { width:16px; height:16px }
   #builder [name=fragments] { padding-block:2px }
   #builder .bc-export { padding-block:7px }
 }

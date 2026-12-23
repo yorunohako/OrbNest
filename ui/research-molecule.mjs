@@ -1,4 +1,6 @@
 import { ELEMENTS, inferBonds } from './molecule.mjs'
+import { bindNavigation, rotateCamera } from './navigation.mjs'
+import { camera as lensFor, frame } from './gpu-scene.mjs'
 
 const palette = {
   H:'#f7f9fc', C:'#424b57', N:'#3067d9', O:'#e74c47', F:'#71bb70', Cl:'#3ca260',
@@ -38,6 +40,8 @@ function infer(atoms) {
   return edges
 }
 
+export { infer as inferViewBonds }
+
 function checkIndices(values,n,pairs) {
   if (!Array.isArray(values)) throw new Error('分子视图缺少原子序号列表')
   const valid = i => Number.isInteger(i) && i >= 0 && i < n
@@ -70,49 +74,43 @@ function scene(previous,patch) {
   const bonds = changed || Object.hasOwn(patch,'bonds')
     ? patch.bonds == null ? infer(atoms) : checkIndices(patch.bonds,n,true)
     : previous.bonds
+  const bondColors = patch.bondColors ?? (changed || Object.hasOwn(patch,'bonds') ? [] : previous.bondColors)
+  if (!Array.isArray(bondColors) || bondColors.length > (bonds?.length || 0) ||
+      bondColors.some(c => c != null && typeof c !== 'string')) throw new Error('颜色与化学键列表不一致')
   let links = previous?.links
   if (changed || Object.hasOwn(patch,'bonds') || Object.hasOwn(patch,'contacts')) {
     links = []
     const seen = new Set()
     // 配位接触优先于距离推断得到的普通连线，避免两者重叠。
     for (const [edges,dashed] of [[contacts,true],[bonds ?? [],false]]) {
-      for (const [i,j] of edges) {
+      for (const [index,[i,j]] of edges.entries()) {
         const pair = key(i,j)
-        if (!seen.has(pair)) links.push({ i,j,dashed })
+        if (!seen.has(pair)) links.push({ i,j,dashed,index })
         seen.add(pair)
       }
     }
   }
-  return { atoms,colors,labels,highlights,contacts,bonds,links }
+  return { atoms,colors,labels,highlights,contacts,bonds,links,bondColors }
 }
 
-function frame(atoms) {
-  const [x,y,z] = ['x','y','z'].map(k => {
-    let min = Infinity, max = -Infinity
-    for (const a of atoms) { min = Math.min(min,a[k]); max = Math.max(max,a[k]) }
-    return { center:(min+max)/2, span:max-min }
-  })
-  const yaw = z.span > Math.max(x.span,y.span)*2 ? Math.PI/3 : 0
-  return { x,y,z,yaw,pitch:0,zoom:1 }
+export function moleculeFrame(atoms) {
+  const home = frame(atoms)
+  // 直线分子沿视线轴时，首帧略转开，避免只看到一个原子。
+  if (home.depth > Math.max(home.width,home.height)*2) home.yaw = Math.PI/3
+  return home
 }
 
 function project(atoms,view,w,h) {
-  const c = Math.cos(view.yaw), s = Math.sin(view.yaw)
-  const p = Math.cos(view.pitch), q = Math.sin(view.pitch)
-  const { x,y,z } = view
-  const sx = Math.abs(c)*x.span+Math.abs(s)*z.span
-  const sy = Math.abs(p)*y.span+Math.abs(q)*(Math.abs(s)*x.span+Math.abs(c)*z.span)
-  const scale = view.zoom * Math.min(108,.91*w/(sx+1),.85*h/(sy+1))
+  // 与建模页共享正交相机，保留科研图自身的半径、配色和注释。
+  const lens = lensFor(view,w,h)
   return atoms.map((a,i) => {
-    const dx = a.x-x.center, dy = a.y-y.center, dz = a.z-z.center
-    const depth = dz*c-dx*s
+    const {x,y,z} = lens.project(a)
     const size = a.element === 'H' ? .15 : ['Ca','Mg','Zn','Fe'].includes(a.element) ? .32 : .225
-    return { i,x:w/2+scale*(dx*c+dz*s), y:h/2-scale*(dy*p-depth*q),
-      z:scale*(dy*q+depth*p), r:clamp(scale*size,2,35) }
+    return {i,x,y,z,r:clamp(lens.scale*size,2,35)}
   })
 }
 
-function line(ctx,a,b,dashed) {
+function line(ctx,a,b,dashed,color) {
   const dx = b.x-a.x, dy = b.y-a.y, length = Math.hypot(dx,dy)
   if (length <= a.r+b.r) return
   const width = clamp((a.r+b.r)*.19,1.25,4.4)
@@ -124,7 +122,7 @@ function line(ctx,a,b,dashed) {
   ctx.stroke()
   if (dashed) ctx.setLineDash([4,5])
   ctx.lineWidth = dashed ? 1.8 : width
-  ctx.strokeStyle = dashed ? '#2266be' : '#939fab'
+  ctx.strokeStyle = dashed ? '#2266be' : color || '#939fab'
   ctx.stroke()
   if (dashed) ctx.setLineDash([])
 }
@@ -179,20 +177,60 @@ function annotate(ctx,points,labels,marked,w,h) {
   }
 }
 
-export function moleculeView(el,{ onPick,...initial } = {}) {
+export function moleculeView(el,{ onPick,camera,onCamera,frameAtoms,homeFrame,...initial } = {}) {
   const doc = el.ownerDocument, win = doc.defaultView
   const canvas = doc.createElement('canvas')
   const ctx = canvas.getContext('2d')
   if (!ctx) throw new Error('当前设备无法创建分子画布')
-  const help = '拖动或方向键旋转，滚轮或加减键缩放，双击或 Home 复位。'
+  const help = '左拖旋转，中键或 Shift + 左拖平移，按住右键绕支点画弧旋转，滚轮指向缩放。方向键旋转，加减键缩放，双击、F 或 Home 复位。'
   canvas.title = help
   canvas.setAttribute('aria-label','三维分子视图。'+help)
   canvas.tabIndex = 0
   Object.assign(canvas.style,{ display:'block',width:'100%',height:'100%',touchAction:'none',
     background:'#fff',cursor:'grab' })
   let data = scene(null,initial)
-  let view = data.atoms.length ? frame(data.atoms) : null
-  let gesture, destroyed = false, visible = []
+  let view, needsPivot
+  function reframe() {
+    const base = frameAtoms?.length ? frameAtoms : data.atoms
+    view = !data.atoms.length ? null : homeFrame ? {...homeFrame} : moleculeFrame(base)
+    needsPivot = !homeFrame && base !== data.atoms
+  }
+  reframe()
+  function getCamera() {
+    if (!view) return null
+    const {yaw,pitch,roll,x,y,z,panX,panY,zoom} = view
+    return {yaw,pitch,roll,x,y,z,panX,panY,zoom}
+  }
+  function assignCamera(next) {
+    if (!view || !next) return
+    for (const key of ['yaw','pitch','roll','x','y','z','panX','panY','zoom']) {
+      if (Number.isFinite(next[key])) view[key] = key === 'zoom' ? clamp(next[key],.1,8) : next[key]
+    }
+    if (['x','y','z'].some(key=>Number.isFinite(next[key]))) needsPivot = false
+  }
+  function setCamera(next) {
+    if (destroyed || !next) return
+    nav.cancel()
+    assignCamera(next)
+    draw()
+  }
+  function beforeTurn() {
+    if (!needsPivot) return
+    // 轨迹按初帧比例播放。仅在开始转动时把支点移到当前帧中心，
+    // 同步补偿平移，保留屏幕上的位置。叠合使用 homeFrame 共享原点。
+    const {clientWidth:w,clientHeight:h} = canvas
+    const center = frame(data.atoms)
+    const point = lensFor(view,w,h).project(center)
+    view.panX = point.x-w/2
+    view.panY = point.y-h/2
+    view.x = center.x
+    view.y = center.y
+    view.z = center.z
+    needsPivot = false
+  }
+  function moved() { draw(); if (view) onCamera?.(getCamera()) }
+  assignCamera(camera)
+  let destroyed = false, visible = []
   const events = new AbortController()
   const listen = (name,fn,options) => canvas.addEventListener(name,fn,{ ...options,signal:events.signal })
 
@@ -213,12 +251,13 @@ export function moleculeView(el,{ onPick,...initial } = {}) {
     const { atoms,colors,labels,highlights,links } = data
     const marked = new Set(highlights)
     const points = project(atoms,view,w,h)
-    const shapes = links.map(({i,j,dashed}) => ({
+    const shapes = links.map(({i,j,dashed,index}) => ({
+      color:data.bondColors[index],
       a:points[i],b:points[j],z:(points[i].z+points[j].z)/2,dashed,
     })).concat(points)
     shapes.sort((a,b) => a.z-b.z)
     for (const shape of shapes) {
-      if (shape.a) line(ctx,shape.a,shape.b,shape.dashed)
+      if (shape.a) line(ctx,shape.a,shape.b,shape.dashed,shape.color)
       else {
         const i = shape.i
         visible.push(shape)
@@ -238,15 +277,25 @@ export function moleculeView(el,{ onPick,...initial } = {}) {
   function update(patch = {}) {
     if (destroyed) return
     const next = scene(data,patch)
-    if (!next.atoms.length) view = null
-    else if (!view || next.atoms.length !== data.atoms.length) view = frame(next.atoms)
+    const refit = !view || next.atoms.length !== data.atoms.length || Object.hasOwn(patch,'frameAtoms')
+    if (nav.active && (refit || patch.camera || next.atoms.some((a,i)=>a.id!==data.atoms[i].id || a.element!==data.atoms[i].element)))
+      nav.cancel()
+    if (refit) homeFrame = undefined
+    else if (!homeFrame && next.atoms !== data.atoms) needsPivot = true
+    if (Object.hasOwn(patch,'frameAtoms')) frameAtoms = patch.frameAtoms
     data = next
+    if (refit) reframe()
+    assignCamera(patch.camera)
     draw()
   }
   function reset() {
-    if (view) view = frame(data.atoms)
-    draw()
+    if (destroyed || !view) return
+    nav.cancel()
+    reframe()
+    moved()
+    nav.showPivot()
   }
+  const plain = e => e.button===0 && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey
   function pick(e) {
     const box = canvas.getBoundingClientRect()
     const x = (e.clientX-box.left)*canvas.clientWidth/box.width
@@ -260,64 +309,45 @@ export function moleculeView(el,{ onPick,...initial } = {}) {
     }
     if (hit !== undefined) onPick(hit)
   }
-  listen('pointerdown',e => {
-    if (e.button !== 0 || gesture || !view) return
-    canvas.setPointerCapture(e.pointerId)
-    gesture = { id:e.pointerId, x:e.clientX, y:e.clientY, yaw:view.yaw, pitch:view.pitch }
-    canvas.style.cursor = 'grabbing'
+  const nav = bindNavigation(canvas,{
+    getView:()=>view,enabled:()=>!!view,onChange:moved,beforeTurn,
+    onClick:(e,start=e) => { if (onPick && plain(start) && plain(e)) pick(start) },
   })
-  listen('pointermove',e => {
-    if (gesture?.id !== e.pointerId || !view) return
-    const dx = e.clientX-gesture.x, dy = e.clientY-gesture.y
-    if (!gesture.dragged && Math.hypot(dx,dy) < 3) return
-    gesture.dragged = true
-    const unit = Math.PI/Math.max(100,canvas.clientHeight)
-    view.yaw = gesture.yaw+dx*unit
-    view.pitch = gesture.pitch+dy*unit
-    draw()
-  })
-  function finish(e) {
-    if (gesture?.id !== e.pointerId) return
-    const click = e.type === 'pointerup' && !gesture.dragged &&
-      Math.hypot(e.clientX-gesture.x,e.clientY-gesture.y) < 3
-    gesture = null
-    canvas.style.cursor = 'grab'
-    if (click && onPick) pick(e)
-  }
-  for (const name of ['pointerup','pointercancel','lostpointercapture']) listen(name,finish)
   listen('dblclick',reset)
-  listen('wheel',e => {
-    if (!view) return
-    e.preventDefault()
-    const delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? canvas.clientHeight : 1)
-    view.zoom = clamp(view.zoom*Math.exp(-delta*.0015),.2,12)
-    draw()
-  },{ passive:false })
   listen('keydown',e => {
-    if (!view || e.ctrlKey || e.altKey || e.metaKey) return
+    if (!view || e.defaultPrevented || e.isComposing || e.ctrlKey || e.altKey || e.metaKey) return
+    if (e.key === 'Home' || e.key === 'f' || e.key === 'F') {
+      e.preventDefault()
+      e.stopPropagation()
+      return reset()
+    }
+    if (nav.active) return
     switch (e.key) {
-      case 'ArrowLeft': view.yaw -= .13; break
-      case 'ArrowRight': view.yaw += .13; break
-      case 'ArrowUp': view.pitch -= .13; break
-      case 'ArrowDown': view.pitch += .13; break
-      case '+': case '=': view.zoom = Math.min(12,view.zoom*1.15); break
-      case '-': view.zoom = Math.max(.2,view.zoom/1.15); break
-      case 'Home': view = frame(data.atoms); break
+      case 'ArrowLeft': case 'ArrowRight': case 'ArrowUp': case 'ArrowDown': {
+        beforeTurn()
+        const dx = e.key==='ArrowRight'?1:e.key==='ArrowLeft'?-1:0
+        const dy = e.key==='ArrowDown'?1:e.key==='ArrowUp'?-1:0
+        rotateCamera(view,dx*.13,dy*.13,Math.PI)
+        break
+      }
+      case '+': case '=': view.zoom = Math.min(8,view.zoom*1.15); break
+      case '-': view.zoom = Math.max(.1,view.zoom/1.15); break
       default: return
     }
     e.preventDefault()
     e.stopPropagation()
-    draw()
+    moved()
   })
   const observer = new win.ResizeObserver(draw)
   el.replaceChildren(canvas)
   observer.observe(canvas)
   draw()
   return {
-    canvas,update,
+    canvas,update,getCamera,setCamera,reset,
     destroy() {
       if (destroyed) return
       destroyed = true
+      nav.destroy()
       events.abort()
       observer.disconnect()
       canvas.remove()

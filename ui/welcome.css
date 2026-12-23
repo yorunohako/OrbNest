@@ -40,6 +40,12 @@
 #showRecent[aria-expanded=true] i:last-child { transform:rotate(180deg) }
 #recent { max-height:208px; overflow:auto; margin-top:10px }
 #recent p { margin:12px }
+#recent .recent-row { display:grid; grid-template-columns:minmax(0,1fr) 40px; align-items:center }
+#recent .recent-row [data-forget] {
+  width:32px; min-height:32px; height:32px; padding:0; border-radius:50%; justify-content:center;
+}
+#recent .recent-row [data-forget] .orb-icon { width:15px; height:15px }
+#recent .recent-row [data-forget]:hover { background:#191c220e }
 @media (max-height:650px) {
   .project-welcome { padding-block:16px }
   .welcome-logo { width:56px; height:56px; margin-bottom:8px }

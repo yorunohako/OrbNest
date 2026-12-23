@@ -53,6 +53,11 @@
 .grid-view :is(.grid-details,.grid-status):empty { display:none }
 .grid-view .grid-status,.grid-view .grid-note { margin-top:8px; user-select:text; overflow-wrap:anywhere }
 .grid-view .grid-status.grid-error { color:#95371d }
+.grid-view .grid-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px }
+.grid-view .grid-actions > * { margin-top:8px }
+.grid-view .grid-actions button { font-size:12px; padding:5px 9px }
+.grid-view .grid-empty :is(progress,button) { justify-self:center }
+.grid-view .grid-empty progress { max-width:100%; height:7px; accent-color:var(--ink) }
 @container (max-width:780px) {
   .grid-view .grid-content { grid-template-columns:minmax(0,1fr) 199px }
   .grid-view .grid-settings { padding:14px }

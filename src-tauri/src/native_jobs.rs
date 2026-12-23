@@ -13,14 +13,16 @@ use std::{
 };
 use tauri::{State, WebviewWindow};
 
-const PRODUCT: &str = "app.orbnest.desktop";
+const PRODUCT: &str = "app.orbnest.desktop.v1";
 
 fn data_directory(exe: &Path) -> Result<PathBuf> {
     let parent = exe
         .parent()
         .filter(|p| p.is_absolute())
         .ok_or("无法定位 OrbNest 安装目录")?;
-    Ok(parent.join("Data"))
+    // Even when the 1.0 executable is copied beside an older installation,
+    // its settings, WebView profile and queue must stay separate.
+    Ok(parent.join("Data-v1"))
 }
 
 // 工作目录会随快捷方式和后台启动方式变化，前台和 worker 均从各自的 EXE 定位数据。
@@ -28,7 +30,7 @@ pub(crate) fn profile() -> Result<PathBuf> {
     let base = data_directory(&env::current_exe().map_err(|e| e.to_string())?)?;
     match fs::symlink_metadata(&base) {
         Ok(meta) if !meta.is_dir() || meta.file_attributes() & 0x400 != 0 => {
-            return Err("OrbNest 的 Data 必须是本地目录，不能指向链接".into());
+            return Err("OrbNest 的 Data-v1 必须是本地目录，不能指向链接".into());
         }
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
         _ => {}
@@ -229,21 +231,64 @@ pub async fn job_submit(
     queue::submit(&runs, &exe, batch)
 }
 #[tauri::command]
+pub async fn job_restart_preview(
+    state: State<'_, Desktop>,
+    id: String,
+) -> Result<queue::RestartPreview> {
+    let runs = checked_runs(&root(&state)?)?;
+    tauri::async_runtime::spawn_blocking(move || queue::restart_preview(&runs, &id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+#[tauri::command]
 pub async fn job_cancel(state: State<'_, Desktop>, id: String) -> Result<()> {
     state.require_interactive()?;
     queue::cancel(&profile()?.join("runs"), &id)
 }
 #[tauri::command]
+pub async fn job_delete(state: State<'_, Desktop>, id: String, delete_files: bool) -> Result<()> {
+    job_delete_many(state, vec![id], delete_files).await
+}
+#[tauri::command]
+pub async fn job_delete_many(
+    state: State<'_, Desktop>,
+    ids: Vec<String>,
+    delete_files: bool,
+) -> Result<()> {
+    state.require_interactive()?;
+    let runs = checked_runs(&profile()?)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        queue::delete_many(&runs, &ids, delete_files, crate::trash::recycle_job)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
 pub async fn job_read(state: State<'_, Desktop>, id: String, kind: String) -> Result<Opened> {
-    let dir = queue::job_dir(&root(&state)?.join("runs"), &id)?;
+    let runs = root(&state)?.join("runs");
+    let dir = queue::job_dir(&runs, &id)?;
     let (mode, name) = match kind.as_str() {
         "log" => ("log", "output.log"),
         "input" => ("structure", "input.gjf"),
         "source" => ("structure", "source.gjf"),
         _ => return Err("不支持的作业文件".into()),
     };
+    // Hold the verified handle without write/delete sharing through the Store read.
+    let _source = (kind == "source")
+        .then(|| queue::verified_source(&runs, &id))
+        .transpose()?;
     let data = state.store()?.open_selected(mode, vec![dir.join(name)])?;
     data.into_iter().next().ok_or("作业文件不可读".into())
+}
+#[tauri::command]
+pub async fn job_log_preview(state: State<'_, Desktop>, id: String) -> Result<Opened> {
+    let runs = root(&state)?.join("runs");
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = queue::job_dir(&runs, &id)?;
+        crate::files::preview_job_log(&dir)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 #[tauri::command]
 pub async fn job_folder(state: State<'_, Desktop>, id: String) -> Result<()> {
@@ -287,25 +332,59 @@ mod tests {
     fn installation_owns_its_queue_regardless_of_working_directory() {
         assert_eq!(
             data_directory(Path::new(r"D:\OrbNest\OrbNest.exe")).unwrap(),
-            Path::new(r"D:\OrbNest\Data")
+            Path::new(r"D:\OrbNest\Data-v1")
         );
         assert_eq!(
             data_directory(Path::new(r"E:\工具\测试 副本\OrbNest.exe")).unwrap(),
-            Path::new(r"E:\工具\测试 副本\Data")
+            Path::new(r"E:\工具\测试 副本\Data-v1")
         );
         assert!(data_directory(Path::new("OrbNest.exe")).is_err());
         let exe = env::current_exe().unwrap();
-        assert_eq!(profile().unwrap(), exe.parent().unwrap().join("Data"));
-        assert!(checked_runs(Path::new(r"C:\中文目录\Data"))
+        assert_eq!(profile().unwrap(), exe.parent().unwrap().join("Data-v1"));
+        assert!(checked_runs(Path::new(r"C:\中文目录\Data-v1"))
             .unwrap_err()
             .contains(r"D:\OrbNest"));
+    }
+
+    #[test]
+    fn v1_beside_old_executable_never_uses_its_settings_cache_or_pending_queue() {
+        let sandbox = test_workdir();
+        let app = sandbox.path().join("OrbNest");
+        let old = app.join("Data");
+        let pending = old.join("runs");
+        fs::create_dir_all(&pending).unwrap();
+        fs::create_dir(old.join("webview")).unwrap();
+        fs::write(old.join("gaussian-path.txt"), "old location").unwrap();
+        fs::write(pending.join("queue.json"), b"old pending work").unwrap();
+        let legacy = sandbox.path().join(r"app.orbnest.desktop\runs");
+        fs::create_dir_all(&legacy).unwrap();
+        fs::write(legacy.join("queue.json"), b"old profile work").unwrap();
+        assert_eq!(legacy_queue(sandbox.path()), None);
+
+        let base = data_directory(&app.join("OrbNest.exe")).unwrap();
+        assert_eq!(base, app.join("Data-v1"));
+        assert!(!base.join("webview").exists());
+        assert!(!base.join("gaussian-path.txt").exists());
+        let runs = checked_runs(&base).unwrap();
+        assert!(queue::list(&runs).unwrap().is_empty());
+        assert!(runs.join("queue.lock").is_file());
+        assert_eq!(
+            fs::read(old.join("gaussian-path.txt")).unwrap(),
+            b"old location"
+        );
+        assert_eq!(
+            fs::read(pending.join("queue.json")).unwrap(),
+            b"old pending work"
+        );
+        assert_eq!(fs::read_dir(pending).unwrap().count(), 1);
+        assert_eq!(fs::read_dir(legacy).unwrap().count(), 1);
     }
 
     #[test]
     fn legacy_queue_is_reported_without_opening_or_updating_it() {
         let temp = tempfile::tempdir().unwrap();
         let old = temp.path().join(PRODUCT).join("runs");
-        let base = temp.path().join("OrbNest").join("Data");
+        let base = temp.path().join("OrbNest").join("Data-v1");
         fs::create_dir_all(&old).unwrap();
         assert_eq!(legacy_queue(temp.path()), None);
         fs::write(old.join("queue.json"), "old queue, do not migrate").unwrap();
@@ -433,10 +512,14 @@ mod tests {
             max_parallel: Some(2),
             key: key.into(),
             project: "OrbNest isolation".into(),
+            project_id: None,
+            legacy_project_name: None,
             step_id: key.into(),
             name: key.into(),
             input: deck.into(),
             after: seed.clone(),
+            seed_step_id: seed.clone(),
+            restart_from: None,
             seed,
         };
         vec![
@@ -490,7 +573,7 @@ mod tests {
         fs::copy(binary, &program).unwrap();
         let base = data_directory(&program).unwrap();
         let dir = checked_runs(&base).unwrap();
-        assert_eq!(dir, sandbox.join(r"OrbNest\Data\runs"));
+        assert_eq!(dir, sandbox.join(r"OrbNest\Data-v1\runs"));
         // The worker reads only the isolated installation's settings.
         fs::create_dir_all(&base).unwrap();
         fs::write(base.join("gaussian-path.txt"), exe.to_str().unwrap()).unwrap();

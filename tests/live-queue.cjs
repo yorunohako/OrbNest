@@ -47,6 +47,7 @@ async function run() {
     })
     await page.addInitScript(({input,log,exe,root,id,output}) => {
       const calls = window.mockCalls = []
+      let configured = false
       const jobs = [{id:'job-earlier',name:'较早的模拟任务',project:'prior',stepId:'other',
         status:'failed',created:1749999990000,finished:1749999998000,message:'模拟错误结束'}]
       window.__TAURI__ = {core:{invoke:async (command, args) => {
@@ -54,7 +55,8 @@ async function run() {
         switch (command) {
           case 'recent_files': return []
           case 'window_action': return false
-          case 'job_status': return {exe,root,available:true,cores:4}
+          case 'job_choose': configured=true; return {exe,root,available:true,cores:4}
+          case 'job_status': return {exe:configured ? exe : '',root,available:configured,cores:4}
           case 'open_files':
             if (args.kind === 'structure') return [{name:'water.gjf',path:root + '\\water.gjf',text:input}]
             break
@@ -65,6 +67,8 @@ async function run() {
             jobs.push({...queued,status:'succeeded',started:1750000001000,finished:1750000002000,message:'Gaussian 正常结束'})
             return [queued]
           }
+          case 'verified_log': if(args.source===output) return log; break
+          case 'job_log_preview': if(args.id===id) return {name:'water.log',path:output,text:log}; break
           case 'job_read':
             if (args.id === id && args.kind === 'log') return {name:'water.log',path:output,text:log}
             break
@@ -80,6 +84,13 @@ async function run() {
     await page.context().setOffline(true)
     await $('#startImport').click()
     await $('#name').filter({hasText:'water'}).waitFor()
+    assert.equal(await $('#footState span').textContent(),'需选择 g16.exe')
+    await $('#prefs').click()
+    await $('#dialog[open] [value=engine]').click()
+    await $('dialog[open] [data-choose]').click()
+    await $('[data-config]').filter({hasText:'可用 · 4 核'}).waitFor()
+    await $('dialog[open] [data-close]').click()
+    assert.equal(await $('#footState span').textContent(),'Gaussian 16 · 本机可用')
     await $('#checkFlow').click()
     await $('dialog[open] [data-main]').waitFor()
     assert.match(await $('dialog[open]').innerText(), /HF\/STO-3G SP.*3 个原子.*1 核.*256MB/)
@@ -121,7 +132,8 @@ async function run() {
     await evidence.waitFor()
     assert.match(await evidence.innerText(), /第 5 行[\s\S]*SCF Done: E\(RHF\) = -74\.96231234/)
     assert.equal(await $('.r-evidence .r-path').innerText(), output)
-    assert.deepEqual(await calls('job_read'), [{id,kind:'log'}, {id,kind:'log'}])
+    assert.deepEqual(await calls('job_log_preview'), [{id}])
+    assert.deepEqual(await calls('job_read'), [{id,kind:'log'}])
     assert.deepEqual(errors, [])
     assert.deepEqual(external, [])
     assert.equal(expectedExe, exe, '提交应绑定确认页展示的 Gaussian 16 路径')

@@ -1,7 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import { atomLabels } from '../ui/builder.mjs'
+import { createRequire } from 'node:module'
+import { atomLabels, lockedControls } from '../ui/builder.mjs'
+import { editMolecule } from '../ui/builder-core.mjs'
+import { findSites, removeHydrogen } from '../ui/molecule.mjs'
 import { glycerol } from './fixtures/molecules.mjs'
 
 test('原有编号与新增原子的短标签不会混淆', () => {
@@ -12,11 +15,56 @@ test('原有编号与新增原子的短标签不会混淆', () => {
   assert.deepEqual([...atomLabels(mol).values()],['O4','C·2','C2','H4'])
 })
 
+test('预设水去掉 H2 后按母体 ID 显示 H3，独立副本仍按自身顺序编号', () => {
+  const water = editMolecule({atoms:[],bonds:[]},{type:'fragment',fragment:'solvWater',ids:[]})
+  const branch = removeHydrogen(water,findSites(water)[0])
+  const [o,h2,h3] = water.atoms
+  assert.deepEqual([...atomLabels(branch,water)],[[o.id,'O1'],[h3.id,'H3']])
+  assert.deepEqual([...atomLabels(branch).values()],['O1','H2'])
+  assert.deepEqual([...atomLabels({atoms:[h3,o]},water).values()],['H3','O1'])
+  assert.equal(atomLabels(water).get(h2.id),'H2')
+})
+
+test('去掉带导入编号的氢后，其余原子的母体消歧标记不变', () => {
+  const mol = {atoms:[{element:'O',id:'O1'}, {element:'H',id:'H_123456abcdef'}, {element:'H',id:'H2'}]}
+  assert.deepEqual([...atomLabels({atoms:mol.atoms.slice(0,2)},mol).values()],['O1','H·2'])
+})
+
+test('锁定 H12 保护直接和饱和碳接枝，保留有空价的碳和未锁定端氢', () => {
+  const mol = glycerol()
+  const controls = (ids,locks=['H12'],source=mol) => lockedControls({mol:source,ids,locks})
+  const h = controls(['H12'])
+  for (const op of ['replace','delete','position','translate','removeHydrogens','add','fragment','tidy'])
+    assert.ok(h.has(op),op)
+  const c = controls(['C5'])
+  assert.ok(c.has('removeHydrogens') && c.has('fragment') && c.has('add'))
+  assert.ok(!c.has('replace') && !c.has('position') && !c.has('delete'))
+  assert.ok(!controls(['H13']).has('fragment'))
+  const other = controls(['C5'],['H13'])
+  assert.ok(!other.has('fragment') && other.has('removeHydrogens'))
+  const vacancy = editMolecule(mol,{type:'delete',ids:['H13']})
+  assert.ok(!controls(['C5'],['H12'],vacancy).has('add'))
+  assert.equal(controls(['H12'],[]).size,0)
+})
+
+test('无选区时保留独立插入，混合选区可整理，锁定重原子仍能连接', () => {
+  const mol = glycerol()
+  for (const ids of [[],['C5','H12']]) {
+    const blocked = lockedControls({mol,ids,locks:['H12']})
+    assert.ok(blocked.has('translate') && blocked.has('rotate') && blocked.has('removeHydrogens'))
+    assert.ok(!blocked.has('tidy') && !blocked.has('add') && !blocked.has('fragment'))
+    if (ids.length) assert.ok(blocked.has('replace') && blocked.has('delete'))
+  }
+  const heavy = lockedControls({mol,ids:['C5'],locks:['C5']})
+  assert.ok(heavy.has('tidy') && heavy.has('replace'))
+  assert.ok(!heavy.has('add') && !heavy.has('fragment') && !heavy.has('removeHydrogens'))
+})
+
 // node tests/builder.test.mjs --browser
 // 不接入文件系统桥接或计算进程。只载入面板、分子操作和工作台样式。
 if (process.argv.includes('--browser')) test('结构编辑面板在真实浏览器中完成构建、精调和只读保护', async t => {
-  const { chromium } = await import('playwright')
-  const browser = await chromium.launch({ headless:true, channel:'msedge', executablePath:process.env.EDGE_PATH })
+  const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright')
+  const browser = await chromium.launch({ headless:true, channel:'msedge', args:['--disable-background-networking'], executablePath:process.env.EDGE_PATH })
   t.after(() => browser.close())
   const page = await browser.newPage({ offline:true, viewport:{width:940,height:620} })
   page.setDefaultTimeout(3500)
@@ -27,7 +75,7 @@ if (process.argv.includes('--browser')) test('结构编辑面板在真实浏览�
     if (origin !== 'http://localhost') return route.abort()
     if (pathname === '/') return route.fulfill({ contentType:'text/html', body:`
       <!doctype html><html lang="zh-CN"><meta charset="utf-8">
-      <link rel="stylesheet" href="style.css"><link rel="stylesheet" href="builder.css">
+      <link rel="stylesheet" href="style.css"><link rel="stylesheet" href="builder.css"><link rel="stylesheet" href="library.css">
       <body><div id="shell"><aside></aside><header></header><main><section id="work" class="build">
       <section id="model"><div class="model-head"><h1>分子构建</h1></div><div id="stage"></div></section>
       <section id="builder"></section><section id="steps"></section></section></main></div></body></html>` })
@@ -47,7 +95,7 @@ if (process.argv.includes('--browser')) test('结构编辑面板在真实浏览�
     window.measure = () => measureGeometry(state.mol,state.ids)
     const panel = bindBuilder(document.querySelector('#builder'),{
       apply(op) {
-        const mol = editMolecule(state.mol,op)
+        const mol = editMolecule(state.mol,op,{locks:state.locks})
         update({mol,ids:state.ids.filter(id => mol.atoms.some(a => a.id === id)),canUndo:true})
       },
       select:ids => update({ids}), tool:tool => update({tool}), element:() => update({element:'N'}),
@@ -76,7 +124,11 @@ if (process.argv.includes('--browser')) test('结构编辑面板在真实浏览�
   await click('[data-fragment=benzene]')
   assert.equal(await page.evaluate(() => state.mol.atoms.length),12)
   await checkLayout()
-  assert.ok(await get('.bc-body').evaluate(e => e.scrollHeight <= e.clientHeight + 1))
+  const height = await get('.bc-body').evaluate(e => ({
+    content:e.scrollHeight, available:e.clientHeight,
+    parts:[...e.querySelectorAll('[data-view=build] .bc-part')].map(part => part.offsetHeight)
+  }))
+  assert.ok(height.content <= height.available + 1, JSON.stringify(height))
   await photo('narrow')
   await show('list')
   await click('[data-index="0"]')
@@ -96,7 +148,34 @@ if (process.argv.includes('--browser')) test('结构编辑面板在真实浏览�
     await checkLayout()
     assert.equal(await get('.bc-frags').innerText().then(s => s.includes('undefined')),false)
   }
-  await page.evaluate(mol => update({mol, ids:['O1','H7']}), glycerol())
+  await page.evaluate(mol => update({mol, ids:['H12'], locks:['H12']}), glycerol())
+  for (const action of ['add','delete','replace','removeHydrogens','tidy'])
+    assert.equal(await get(`[data-action=${action}]`).isDisabled(),true,action)
+  await get('[name=fragments]').selectOption('环系')
+  assert.equal(await get('[data-fragment=benzene]').isDisabled(),true)
+  assert.equal(await get('[data-action=library]').isEnabled(),true)
+  await act('library')
+  const library = page.locator('#structureLibrary[open]')
+  await library.locator('[data-structure=benzene]').click()
+  assert.equal(await library.locator('[data-mode=attach]').isDisabled(),true)
+  assert.equal(await library.locator('[data-mode=place]').isEnabled(),true)
+  await library.locator('[data-cancel]').click()
+  await show('geo')
+  assert.equal(await get('[name=position-x]').isDisabled(),true)
+  assert.equal(await get('[data-op=translate] button').isDisabled(),true)
+  await page.evaluate(() => update({ids:['C3','C5']}))
+  assert.equal(await get('[name=value]').isDisabled(),true)
+  assert.equal(await get('[data-op=geometry] .primary').isDisabled(),true)
+  await act('reverse')
+  assert.equal(await get('[name=value]').isEnabled(),true)
+  await show('build')
+  await page.evaluate(() => update({ids:['C5']}))
+  assert.equal(await get('[data-action=add]').isDisabled(),true)
+  assert.equal(await get('[data-action=replace]').isEnabled(),true)
+  await page.evaluate(() => update({locks:[]}))
+  assert.equal(await get('[data-action=add]').isEnabled(),true)
+  assert.equal(await get('[data-fragment=benzene]').isEnabled(),true)
+  await page.evaluate(() => update({ids:['O1','H7']}))
   await click('[data-order="0"]')
   assert.equal(await get('[data-order="0"]').isDisabled(),true)
   await show('geo')
@@ -161,6 +240,29 @@ if (process.argv.includes('--browser')) test('结构编辑面板在真实浏览�
   await act('copyGeometry')
   for (const key of ['sdf','xyz','mol']) await click(`[data-format=${key}]`)
   assert.deepEqual(await page.evaluate(() => calls),['undo','redo','copy','sdf','xyz','mol'])
+  await page.evaluate(async () => {
+    const { editMolecule } = await import('./builder-core.mjs')
+    const { findSites, removeHydrogen } = await import('./molecule.mjs')
+    const originMol = editMolecule({atoms:[],bonds:[]},{type:'fragment',fragment:'solvWater',ids:[]})
+    const mol = removeHydrogen(originMol,findSites(originMol)[0])
+    update({mol,originMol,ids:[]})
+  })
+  await show('list')
+  await get('[type=search]').fill('H3')
+  await click('[data-index="0"]')
+  const cells = () => get('.bc-atoms span').allTextContents()
+  assert.deepEqual((await cells()).slice(0,3),['1','H3','2'])
+  assert.equal(await get('.bc-numbering').isVisible(),true)
+  assert.deepEqual(await get('.bc-grid span').evaluateAll(cells =>
+    cells.filter(c=>c.scrollWidth>c.clientWidth+1).map(c=>c.textContent)),[])
+  assert.match(await get('.bc-atoms button').getAttribute('title'),/H3.*GJF.*2/)
+  assert.equal(await get('.bc-ids').innerText(),'H3')
+  assert.equal(await get('.bc-ids').getAttribute('title'),'H3')
+  await checkLayout()
+  await get('[type=search]').fill('H')
+  await page.evaluate(() => update({originMol:undefined}))
+  assert.deepEqual((await cells()).slice(0,3),['1','H2','2'])
+  assert.equal(await get('.bc-numbering').isVisible(),false)
   await page.evaluate(() => document.querySelector('#work').classList.remove('build'))
   assert.equal(await page.locator('#builder').isVisible(),false)
   assert.deepEqual(errors,[])

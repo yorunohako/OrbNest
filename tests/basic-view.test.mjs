@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mountBasic } from '../ui/basic-view.mjs'
 import { editMolecule } from '../ui/builder-core.mjs'
 import { catalog } from '../ui/catalog.mjs'
+import { cameraRotation, rotateCamera } from '../ui/navigation.mjs'
 
 // A small DOM harness. Use the actual renderer and dispatch events in CSS pixels.
 async function view({ externalSelection = false } = {}) {
@@ -51,8 +52,129 @@ async function view({ externalSelection = false } = {}) {
     return Array.from(pixels.data.slice(index * 4, index * 4 + 4))
   }
   return { api, drag, picks, changes, labels, errors, send, pixel, el,
-    resize(width) { el.clientWidth = width; resize() } }
+    resize(width,height = el.clientHeight) { el.clientWidth = width; el.clientHeight = height; resize() } }
 }
+
+const fragment = name => editMolecule({atoms:[],bonds:[]},{type:'fragment',fragment:name,ids:[]})
+
+function sameProjection(before,after) {
+  assert.deepEqual(before.map(a=>a.id),after.map(a=>a.id))
+  for(const [i,a] of before.entries()) for(const key of ['x','y','z','r'])
+    assert.ok(Math.abs(a[key]-after[i][key])<1e-8,`${a.id} ${key} 变化 ${after[i][key]-a[key]} px`)
+}
+
+test('建模、计算任务和隐藏页之间缩窗保留平移方向且不丢水分子，再放大恢复原构图',async()=>{
+  const {api,send,resize,changes}=await view()
+  resize(878,632)
+  api.setMolecule(fragment('solvWater'))
+  send('pointerdown',300,200,{button:1})
+  send('pointermove',650,300,{button:1})
+  send('pointerup',650,300,{button:1})
+  const large=api.projectAtoms()
+  assert.equal(api.getCamera().panX,350)
+  api.refresh()
+  sameProjection(large,api.projectAtoms())
+  for(const [w,h] of [[682,632],[458,368],[608,420]]) {
+    resize(0,0)
+    resize(w,h)
+    const {panX,panY}=api.getCamera()
+    assert.ok(panX>0 && Math.abs(panY-100*h/632)<1e-6)
+    for(const p of api.projectAtoms()) {
+      assert.ok(p.x-p.r>=0 && p.x+p.r<=w && p.y-p.r>=0 && p.y+p.r<=h,
+        `缩至 ${w} × ${h} 后原子越界 ${JSON.stringify(p)}`)
+      assert.equal(api.pick(p.x,p.y)?.id,p.id)
+    }
+  }
+  resize(878,632)
+  sameProjection(large,api.projectAtoms())
+  assert.deepEqual(changes,[])
+})
+
+test('精细观察时缩窗保留画面中心的原子、视角及放大倍数',async()=>{
+  const {api,resize}=await view()
+  resize(878,632)
+  api.setMolecule(fragment('solvGlycerol'))
+  api.setDisplay({projection:'perspective'})
+  api.setCamera({yaw:.52,pitch:.27,roll:-.1})
+  const focus=api.projectAtoms()[0]
+  api.setCamera({zoom:4,panX:4*(439-focus.x),panY:4*(316-focus.y)})
+  resize(458,368)
+  const p=api.projectAtoms()[0]
+  assert.ok(Math.hypot(p.x-229,p.y-184)<1e-8,JSON.stringify(p))
+  const {yaw,pitch,roll,zoom}=api.getCamera()
+  assert.deepEqual([yaw,pitch,roll,zoom],[.52,.27,-.1,4])
+})
+
+test('放大查看边缘时缩窗不会出现空画布，缩窗后继续平移不受限',async()=>{
+  const {api,resize,send}=await view()
+  resize(878,632)
+  api.setMolecule(fragment('solvWater'))
+  api.setCamera({zoom:3,panX:550})
+  const visible = () => api.projectAtoms().filter(p=>api.pick(p.x,p.y)?.id===p.id).map(p=>p.id)
+  const edge = visible()
+  assert.equal(edge.length,1)
+  resize(458,368)
+  assert.deepEqual(visible(),edge)
+  assert.equal(api.getCamera().zoom,3)
+  const x=api.getCamera().panX
+  send('pointerdown',300,200,{button:1})
+  send('pointerup',430,200,{button:1})
+  assert.equal(api.getCamera().panX,x+130)
+})
+
+test('透视切换单原子、多原子和分子支点保持全体投影、拾取及保存视角可恢复',async()=>{
+  const {api,send,drag,changes}=await view()
+  const mol=fragment('solvGlycerol')
+  api.setMolecule(mol)
+  api.setDisplay({projection:'perspective'})
+  api.setCamera({yaw:.83,pitch:.38,roll:.25,panX:15,panY:8})
+  const before=api.projectAtoms()
+  const hits=before.map(p=>api.pick(p.x,p.y))
+  const [a,b]=before
+  for(const ids of [[a.id],[a.id,b.id],[],[a.id]]) {
+    api.setPivot(ids)
+    sameProjection(before,api.projectAtoms())
+    assert.deepEqual(before.map(p=>api.pick(p.x,p.y)),hits)
+  }
+  drag(30,40,130,150)
+  const rotated=api.projectAtoms()
+  assert.ok(Math.hypot(rotated[0].x-a.x,rotated[0].y-a.y)<1e-8)
+  const saved=JSON.parse(JSON.stringify(api.getCamera()))
+  api.reset()
+  api.setCamera(saved)
+  sameProjection(rotated,api.projectAtoms())
+  for(const [i,p] of rotated.entries()) {
+    const q=api.unproject(p.x,p.y,p.z),m=mol.atoms[i]
+    assert.ok(Math.hypot(m.x-q.x,m.y-q.y,m.z-q.z)<1e-8)
+  }
+  const fixed=rotated[1]
+  send('wheel',fixed.x,fixed.y,{deltaY:-200})
+  const zoomed=api.projectAtoms()[1]
+  assert.ok(Math.hypot(zoomed.x-fixed.x,zoomed.y-fixed.y)<1e-8)
+  const pivot=api.projectAtoms()[0]
+  send('pointerdown',pivot.x+55,pivot.y,{button:2})
+  send('pointerup',pivot.x,pivot.y+55,{button:2})
+  const rolled=api.projectAtoms()[1]
+  assert.ok(Math.hypot(rolled.x-pivot.x+(zoomed.y-pivot.y),rolled.y-pivot.y-(zoomed.x-pivot.x))<1e-8)
+  assert.deepEqual(changes,[])
+})
+
+test('母体编号只在去氢分支显示，同一几何的独立副本改用自身编号',async()=>{
+  const {api,labels}=await view()
+  const originMol=fragment('solvWater')
+  const mol=editMolecule(originMol,{type:'delete',ids:[originMol.atoms[1].id]})
+  const id=mol.atoms[1].id
+  api.setMolecule(mol,{originMol})
+  api.highlight([id])
+  assert.equal(labels.at(-1),'H3')
+  api.previewMolecule(mol)
+  api.previewMolecule(null)
+  assert.equal(labels.at(-1),'H3')
+  api.setMolecule(mol)
+  assert.equal(labels.at(-1),'H2')
+  api.setMolecule(mol,{originMol})
+  assert.equal(labels.at(-1),'H3')
+})
 
 const pair = {
   atoms: [
@@ -61,6 +183,110 @@ const pair = {
   ],
   bonds: [{ a: 'O11', b: 'H26', order: 1 }], source: 'test'
 }
+
+test('删除独立片段后，苯环连续转动半圈，环心固定且原子不随朝向缩放',async () => {
+  const {api,send,changes}=await view({externalSelection:true})
+  const carbon=editMolecule({atoms:[],bonds:[]},{type:'add',element:'C'})
+  const pair=editMolecule(carbon,{type:'fragment',fragment:'benzene',ids:[]})
+  const ring=editMolecule(pair,{type:'delete',ids:[carbon.atoms[0].id]})
+  for (const m of [carbon,pair,ring]) api.setMolecule(m)
+  function sample() {
+    const points=api.projectAtoms().slice(0,6)
+    return ['x','y','r'].map(k=>points.reduce((sum,p)=>sum+p[k],0)/points.length)
+  }
+  const start=sample()
+  assert.ok(start[0]>200,'必须从偏心结构开始')
+  const depth=api.projectAtoms()[0].z
+  send('pointerdown',30,150)
+  for (let x=60;x<=330;x+=30) {
+    send('pointermove',x,150)
+    const now=sample()
+    assert.ok(Math.hypot(now[0]-start[0],now[1]-start[1])<.001)
+    assert.ok(Math.abs(now[2]-start[2])<1e-9)
+  }
+  send('pointerup',330,150)
+  assert.ok(Math.abs(api.projectAtoms()[0].z+depth)<.001)
+  assert.deepEqual(api.getMolecule(),ring)
+  assert.deepEqual(changes,[])
+})
+
+test('右键沿支点上下左右的圆弧转动，平移后仍逐段跟随指针，穿心不翻转',async()=>{
+  const {api,send,changes}=await view()
+  api.setMolecule(pair)
+  api.setCamera({panX:30,panY:45,yaw:.35,pitch:-.24,roll:.5})
+  const start=api.getCamera()
+  const point=(type,x,y)=>send(type,210+x,195+y,{button:2})
+  function trace(points) {
+    const initial=api.getCamera().roll
+    point('pointerdown',...points[0])
+    for (const [x,y,angle] of points.slice(1)) {
+      point('pointermove',x,y)
+      const actual=api.getCamera().roll-initial
+      assert.ok(Math.abs(actual-angle)<1e-8,`指针到达 (${x}, ${y}) 应转 ${angle}，实际 ${actual}`)
+    }
+    point('pointerup',...points.at(-1))
+  }
+  trace([[-60,60],[60,60,-Math.PI/2]])
+  trace([[-60,-60],[60,-60,Math.PI/2]])
+  trace([[60,-60],[60,60,Math.PI/2]])
+  trace([[-60,-60],[-60,60,-Math.PI/2]])
+  trace([[75,0],[0,75,Math.PI/2],[-75,0,Math.PI],[0,-75,1.5*Math.PI],[75,0,2*Math.PI]])
+  trace([[-80,0],[80,0,0],[0,0,0],[0,80,0],[80,0,-Math.PI/2]])
+  const end=api.getCamera()
+  assert.deepEqual({...end,roll:start.roll},start)
+  assert.deepEqual(changes,[])
+})
+
+test('经过俯仰极点与滚转后，横拖仍绕屏幕竖轴，反向拖动回到原始朝向',()=>{
+  for(const pitch of [0,Math.PI/2,-Math.PI/2,2.5]) {
+    const v={yaw:.73,pitch,roll:1.2}
+    const start=cameraRotation(v)
+    rotateCamera(v,60,0,360)
+    const next=cameraRotation(v)
+    for(let i=0;i<3;i++) {
+      assert.ok(Math.abs(next[3+i]-start[3+i])<1e-9)
+      assert.ok(Math.abs(next[i]-(Math.cos(Math.PI/6)*start[i]+.5*start[6+i]))<1e-9)
+    }
+    rotateCamera(v,-60,0,360)
+    assert.ok(cameraRotation(v).every((value,i)=>Math.abs(value-start[i])<1e-9))
+  }
+})
+
+test('透视和正交下，中键平移后按鼠标锚定缩放至上下限，选定支点仍可原地旋转', async () => {
+  const {api,send,drag}=await view()
+  api.setMolecule(pair)
+  for(const projection of ['orthographic','perspective']) {
+    api.reset()
+    api.setDisplay({projection})
+    api.setCamera({yaw:.72,pitch:.45,roll:1.12})
+    send('pointerdown',50,50,{button:1})
+    send('pointermove',70,68,{button:1})
+    send('pointerup',70,68,{button:1})
+    const p=api.projectAtoms()[1]
+    const fixed=()=>{
+      const b=api.projectAtoms()[1]
+      assert.ok(Math.hypot(b.x-p.x,b.y-p.y)<1e-7)
+    }
+    for (const deltaY of [-300,-30000,-100,30000,100,-150]) {
+      send('wheel',p.x,p.y,{deltaY})
+      fixed()
+    }
+    api.setPivot(['H26'])
+    fixed()
+    drag(30,40,130,150)
+    fixed()
+    const a=api.projectAtoms()[0]
+    const at=api.unproject(a.x,a.y,a.z)
+    assert.ok(Math.hypot(at.x,at.y,at.z+1)<1e-8)
+    send('pointerdown',70,80,{button:2})
+    send('pointermove',130,80,{button:2})
+    send('pointercancel',130,80,{button:2})
+    const stopped=api.getCamera()
+    send('pointermove',190,80,{button:2})
+    assert.deepEqual(api.getCamera(),stopped)
+    fixed()
+  }
+})
 
 test('前方氢遮住氧，旋转后点中氧；分栏缩放、复位和高亮不改结构', async () => {
   const { api, picks, changes, labels, drag, send, pixel, resize } = await view()

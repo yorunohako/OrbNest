@@ -31,7 +31,7 @@ function build(ctx,state) {
   const words = [state.task,...kept]
   if (state.source !== 'guess') words.push(state.source==='all'?'Geom=AllCheck':'Geom=Check')
   if (state.readGuess) words.push('Guess=Read')
-  return {settings:{route:words.join(' ')},note:'提交时手选上游作业，核对原子顺序、电子态与基组。' +
+  return {settings:{route:words.join(' ')},note:'提交时单独选择检查点来源，核对原子顺序、电子态与基组。仅等待上游不会读取文件。' +
     (state.task === 'IRC=RCFC' ? '上游检查点需含过渡态的笛卡尔力常数。' : '') +
     (discarded.length ? '重新设置 ' + discarded.join('、') + '。' : '')}
 }
@@ -56,7 +56,7 @@ function mount(el,ctx,state,changed) {
   label.append(check,'读取波函数初猜 · Guess=Read')
   const hint=document.createElement('p')
   hint.className='spec-hint'
-  hint.textContent='本步使用所选方法和基组重新计算。提交时指定本批前置或成功作业，系统会复制检查点。不会覆盖上游文件，也不会恢复中断的优化迭代计数。'
+  hint.textContent='本步使用所选方法和基组重新计算。提交时选择本批来源或同项目的成功作业，核验后使用检查点副本。仅需排序时，请使用普通草稿。中断的常规 Opt 可在任务中心查看重启条件。'
   el.append(label,hint)
 }
 

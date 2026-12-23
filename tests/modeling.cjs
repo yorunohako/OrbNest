@@ -15,7 +15,7 @@ async function inspectScene(page) {
   const clip = await page.locator('#viewer').boundingBox()
   const { width, height, data } = PNG.sync.read(await page.screenshot({clip, scale:'css'}))
   const red = [[], [], []]
-  let black = 0, blue = 0, teal = 0
+  let black = 0, blue = 0
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const i = (y * width + x) * 4
@@ -23,14 +23,13 @@ async function inspectScene(page) {
       if (Math.max(r,g,b) < 10) black++
       if (y < 45 || y > height - 35) continue
       if (b > r + 60 && b > g + 30) blue++
-      if (g > r + 55 && b > r + 50 && Math.abs(g-b) < 20) teal++
       // 甘油默认视角下，O4 在左上、O1 在右侧、O6 在左下。
       if (r > Math.max(g,b) + 80) red[x > width/2 ? 1 : y < height/2 ? 0 : 2].push([x,y])
     }
   }
   const mean = (points, axis) => points.reduce((sum, p) => sum + p[axis], 0) / points.length
   return {
-    black: black / (width*height), blue, teal, red: red.flat().length,
+    black: black / (width*height), blue, red: red.flat().length,
     oxygens: red.filter(s => s.length > 25).map(points => [clip.x + mean(points,0), clip.y + mean(points,1)])
   }
 }
@@ -173,7 +172,9 @@ async function test(browser) {
     await page.mouse.down()
     await page.mouse.move(cx+38,cy+16,{steps:8})
     await page.mouse.up()
-    assert.ok((await scene('旋转')).teal > before.teal + 20, '旋转后高亮丢失')
+    // 1.0 的导航和选择高亮都使用蓝色。切到导航时选择层隐藏，只剩画布原生高亮。
+    assert.ok(await $('.selection-layer').isHidden())
+    assert.ok((await scene('旋转')).blue > before.blue + 20, '旋转后高亮丢失')
     await click('#camera')
     await tool('select')
     await selected(1)

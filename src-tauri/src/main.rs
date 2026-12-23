@@ -7,6 +7,7 @@ mod grid;
 mod native_jobs;
 mod queue;
 mod solver;
+mod trash;
 
 use files::{Opened, Recent, Result, Store};
 use rfd::AsyncFileDialog;
@@ -78,16 +79,26 @@ async fn save_text(
     name: String,
     text: String,
     path: Option<String>,
-) -> Result<Option<String>> {
+    new_only: Option<bool>,
+) -> Result<Option<files::Saved>> {
     state.require_interactive()?;
     let ext = files::output_type(&name)?;
+    let new_only = new_only.unwrap_or(false);
+    if new_only && (ext != "orbp" || path.is_some()) {
+        return Err("旧项目副本只能另存为新的 .orbp 文件".into());
+    }
     if let Some(path) = path {
         if ext != "orbp" {
             return Err("只有项目可原地保存".into());
         }
-        return state.store()?.save_project(&path, &text).map(Some);
+        return state
+            .store()?
+            .save_project(&path, &text)
+            .map(files::Saved::Path)
+            .map(Some);
     }
     let title = match ext {
+        "orbp" if new_only => "另存为新的 OrbNest 项目",
         "orbp" => "保存 OrbNest 项目",
         "gjf" => "导出 Gaussian 输入到新文件",
         "sdf" | "mol" | "xyz" => "导出分子结构到新文件",
@@ -101,9 +112,14 @@ async fn save_text(
         .save_file()
         .await;
     match file {
+        Some(file) if ext == "orbp" => state
+            .store()?
+            .save_new_project(file.path(), &text)
+            .map(Some),
         Some(file) => state
             .store()?
-            .save_selected(file.path(), ext, &text)
+            .save_selected(file.path(), ext, &text, new_only)
+            .map(files::Saved::Path)
             .map(Some),
         None => Ok(None),
     }
@@ -133,6 +149,11 @@ async fn save_png(
 #[tauri::command]
 async fn recent_files(state: State<'_, Desktop>) -> Result<Vec<Recent>> {
     state.store()?.recent()
+}
+
+#[tauri::command]
+async fn forget_recent(state: State<'_, Desktop>, path: String) -> Result<()> {
+    state.store()?.forget_recent(&path)
 }
 
 #[tauri::command]
@@ -320,13 +341,18 @@ fn main() {
             native_jobs::job_list,
             native_jobs::job_submit,
             native_jobs::job_cancel,
+            native_jobs::job_delete,
+            native_jobs::job_delete_many,
             native_jobs::job_read,
+            native_jobs::job_log_preview,
+            native_jobs::job_restart_preview,
             native_jobs::job_folder,
             open_files,
             save_text,
             save_png,
             grid::choose_grid,
             recent_files,
+            forget_recent,
             open_recent,
             accept_project,
             verified_log,

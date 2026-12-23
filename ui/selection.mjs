@@ -1,4 +1,10 @@
-const hint = '拖框按原子中心选择，包含被遮挡的原子。Shift 追加，Ctrl 切换，Alt 移除，Esc 取消。'
+const hint = '双击选中相连的分子。拖框按原子中心选择，包含被遮挡的原子。Shift 追加，Ctrl 切换，Alt 移除，Esc 取消。'
+const dragThreshold = 4
+const doubleClickMs = 500
+
+function modifier(e) {
+  return e.altKey ? 'remove' : e.ctrlKey || e.metaKey ? 'toggle' : e.shiftKey ? 'add' : 'replace'
+}
 
 function combine(base, ids, mode) {
   if (mode === 'replace') return new Set(ids)
@@ -10,42 +16,57 @@ function combine(base, ids, mode) {
   return next
 }
 
-function hitAt(points, bonds, x, y) {
-  let atom, best = Infinity
+// Compatibility for callers without a renderer pick buffer. Prefer the
+// visible surface (smaller z), and snap only if the pointer is on empty space.
+function projectedHit(points, bonds, x, y) {
+  let hit = null, gap = Infinity, depth = Infinity
+  function consider(target, d, r, z) {
+    const distance = Math.max(0, d - r)
+    if (distance > 5 || distance > gap) return
+    const front = z - Math.sqrt(Math.max(0, r*r - d*d))
+    if (distance < gap || front < depth) {
+      gap = distance
+      depth = front
+      hit = target
+    }
+  }
   for (const p of points) {
-    const d = Math.hypot(x - p.x, y - p.y)
-    if (d > Math.max(8, p.r ?? 10)) continue
-    if (!atom || d < best || (d === best && p.z < atom.z)) {
-      atom = p
-      best = d
-    }
+    consider({id:p.id}, Math.hypot(x - p.x, y - p.y), p.r ?? 10, p.z ?? 0)
   }
-  // Reserve the middle of even a short projected bond for selecting both ends.
-  if (best > 3 && bonds.length) {
-    const index = new Map(points.map(p => [p.id, p]))
-    let bond, depth = Infinity
-    for (const { a, b } of bonds) {
-      const p = index.get(a), q = index.get(b)
-      if (!p || !q) continue
-      const dx = q.x - p.x, dy = q.y - p.y
-      const t = ((x - p.x)*dx + (y - p.y)*dy) / (dx*dx + dy*dy)
-      if (!(t >= .3 && t <= .7)) continue
-      const d = Math.hypot(x - p.x - t*dx, y - p.y - t*dy)
-      if (d > Math.max(5, ((p.r ?? 0) + (q.r ?? 0)) * .15)) continue
-      const z = p.z + t * (q.z - p.z)
-      if (z < depth) {
-        depth = z
-        bond = { a, b }
-      }
-    }
-    if (bond && (!atom || atom.id === bond.a || atom.id === bond.b || depth < atom.z)) {
-      return { kind: 'click', bond }
-    }
+  const index = new Map(points.map(p => [p.id, p]))
+  for (const { a, b } of bonds) {
+    const p = index.get(a), q = index.get(b)
+    if (!p || !q) continue
+    const dx = q.x - p.x, dy = q.y - p.y
+    const t = ((x - p.x)*dx + (y - p.y)*dy) / (dx*dx + dy*dy)
+    if (!(t >= 0 && t <= 1)) continue
+    const d = Math.hypot(x - p.x - t*dx, y - p.y - t*dy)
+    const z = (1 - t)*(p.z ?? 0) + t*(q.z ?? 0)
+    consider({bond:{a,b}}, d, Math.max(1, ((p.r ?? 10) + (q.r ?? 10)) * .15), z)
   }
-  return atom ? { kind: 'click', id: atom.id } : { kind: 'clear' }
+  return hit
 }
 
-export function bindSelection(viewer, { getProjection, getMol, onSelection, onDelete, notify }) {
+function connected({atoms, bonds}, start) {
+  const links = new Map(atoms.map(a => [a.id, []]))
+  for (const {a,b} of bonds) {
+    links.get(a).push(b)
+    links.get(b).push(a)
+  }
+  const found = new Set([start])
+  for (const id of found) {
+    for (const neighbor of links.get(id)) found.add(neighbor)
+  }
+  return atoms.filter(a => found.has(a.id)).map(a => a.id)
+}
+
+function hitIds(hit) {
+  return hit?.bond ? [hit.bond.a, hit.bond.b] : hit ? [hit.id] : []
+}
+
+export function bindSelection(viewer, {
+  getProjection, getMol, pick, onHover, onSelection, onSingleClick, onDelete, notify
+}) {
   const doc = viewer.ownerDocument, win = doc.defaultView
   const layer = doc.createElement('div')
   const canvas = doc.createElement('canvas')
@@ -62,6 +83,28 @@ export function bindSelection(viewer, { getProjection, getMol, onSelection, onDe
   const events = new AbortController()
   const { signal } = events
   let selected = new Set(), gesture, frame, instructed = false
+  let hovered = null, pending
+
+  function local(e) {
+    const rect = viewer.getBoundingClientRect()
+    if (!rect.width || !rect.height) return null
+    return {
+      x: (e.clientX - rect.left) * viewer.clientWidth / rect.width,
+      y: (e.clientY - rect.top) * viewer.clientHeight / rect.height,
+    }
+  }
+
+  function hitAt({x,y}) {
+    return pick ? pick(x,y) : projectedHit(getProjection(), getMol().bonds, x, y)
+  }
+
+  function hover(hit) {
+    if (hit?.id === hovered?.id && hit?.bond?.a === hovered?.bond?.a &&
+      hit?.bond?.b === hovered?.bond?.b) return
+    hovered = hit
+    refresh()
+    onHover?.(hit)
+  }
 
   function preview(points) {
     if (!gesture?.box) return selected
@@ -82,7 +125,7 @@ export function bindSelection(viewer, { getProjection, getMol, onSelection, onDe
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
     ctx.clearRect(0, 0, width, height)
     const box = gesture?.box
-    const points = selected.size || box ? getProjection() : []
+    const points = selected.size || box || hovered ? getProjection() : []
     const ids = preview(points)
     if (box) {
       const { left, top, right, bottom } = box
@@ -91,6 +134,19 @@ export function bindSelection(viewer, { getProjection, getMol, onSelection, onDe
       ctx.strokeStyle = '#2c64ae'
       ctx.lineWidth = 1
       ctx.strokeRect(left, top, right - left, bottom - top)
+    }
+    if (hovered) {
+      const targets = hitIds(hovered)
+      ctx.beginPath()
+      for (const p of points) {
+        if (!targets.includes(p.id)) continue
+        const r = Math.max(10, (p.r ?? 10) + 6)
+        ctx.moveTo(p.x + r, p.y)
+        ctx.arc(p.x, p.y, r, 0, Math.PI * 2)
+      }
+      ctx.lineWidth = 2
+      ctx.strokeStyle = '#267f88'
+      ctx.stroke()
     }
     ctx.beginPath()
     for (const p of points) {
@@ -108,6 +164,7 @@ export function bindSelection(viewer, { getProjection, getMol, onSelection, onDe
     ctx.stroke()
     ctx.setLineDash([])
     count.hidden = !ids.size && !box
+    count.setAttribute('data-preview', String(!!box))
     const text = (box ? '预选 ' : '已选 ') + ids.size + ' 个原子' + (box ? ' · 含遮挡' : '')
     if (count.textContent !== text) count.textContent = text
   }
@@ -116,6 +173,11 @@ export function bindSelection(viewer, { getProjection, getMol, onSelection, onDe
     if (!frame && !layer.hidden && !signal.aborted) frame = win.requestAnimationFrame(draw)
   }
   function cancel() {
+    hover(null)
+    if (pending) {
+      clearTimeout(pending.timer)
+      pending = undefined
+    }
     if (!gesture) return
     const id = gesture.pointerId
     gesture = undefined
@@ -131,41 +193,76 @@ export function bindSelection(viewer, { getProjection, getMol, onSelection, onDe
     set(ids)
     onSelection?.([...selected], info)
   }
+  // Selection feedback is immediate. Only the site action waits until the
+  // browser has had a chance to send dblclick after the second pointerup.
+  function singleClick() {
+    const click = pending
+    clearTimeout(click.timer)
+    pending = undefined
+    if (click.mode === 'replace' && click.mol === getMol()) {
+      onSingleClick?.(hitIds(click.hit), {kind:'click', ...click.hit})
+    }
+  }
 
   layer.addEventListener('pointerdown', e => {
-    if (gesture || !e.isPrimary || e.button !== 0) return
+    if (e.button===1 || e.button===2) { hover(null); return }
+    if (layer.hidden || gesture || !e.isPrimary || e.button !== 0) return
+    const point = local(e)
+    if (!point) return
     e.preventDefault()
     layer.focus({ preventScroll: true })
+    // A rapid click on another site is a distinct action.
+    if (pending && Math.hypot(point.x - pending.x, point.y - pending.y) > dragThreshold) singleClick()
+    const previous = pending
+    cancel()
     layer.setPointerCapture(e.pointerId)
-    const rect = layer.getBoundingClientRect()
-    const mode = e.altKey ? 'remove' : e.ctrlKey || e.metaKey ? 'toggle' : e.shiftKey ? 'add' : 'replace'
-    gesture = { pointerId: e.pointerId, x: e.clientX - rect.left, y: e.clientY - rect.top, mode }
+    gesture = { pointerId:e.pointerId, ...point, mode:modifier(e), previous }
   }, { signal })
 
-  function track(e) {
-    const rect = layer.getBoundingClientRect()
-    const x = e.clientX - rect.left, y = e.clientY - rect.top
+  function track({x, y}) {
     const { x: sx, y: sy } = gesture
-    if (!gesture.box && Math.hypot(x - sx, y - sy) < 4) return
+    if (!gesture.box && Math.hypot(x - sx, y - sy) < dragThreshold) return
     gesture.box = {
       left: Math.max(0, Math.min(x, sx)), top: Math.max(0, Math.min(y, sy)),
-      right: Math.min(rect.width, Math.max(x, sx)), bottom: Math.min(rect.height, Math.max(y, sy)),
+      right: Math.min(viewer.clientWidth, Math.max(x, sx)), bottom: Math.min(viewer.clientHeight, Math.max(y, sy)),
     }
     refresh()
   }
   layer.addEventListener('pointermove', e => {
-    if (gesture?.pointerId === e.pointerId) track(e)
+    if (e.buttons & 6) return
+    if (layer.hidden || !e.isPrimary || (gesture && gesture.pointerId !== e.pointerId)) return
+    const point = local(e)
+    if (!point) return cancel()
+    if (gesture) track(point)
+    else hover(hitAt(point))
   }, { signal })
+  layer.addEventListener('pointerleave', () => hover(null), { signal })
   layer.addEventListener('pointerup', e => {
     if (gesture?.pointerId !== e.pointerId) return
-    track(e)
-    const { x, y, mode, box } = gesture
-    const points = getProjection()
-    if (box) return commit(preview(points), { kind: 'box' })
-    const info = hitAt(points, getMol().bonds, x, y)
-    if (info.kind === 'clear' && mode !== 'replace') return cancel()
-    const ids = info.bond ? [info.bond.a, info.bond.b] : info.id ? [info.id] : []
-    commit(combine(selected, ids, mode), info)
+    const end = local(e)
+    if (!end) return cancel()
+    track(end)
+    const { x, y, box, previous } = gesture
+    if (box) return commit(preview(getProjection()), { kind:'box' })
+    if (end.x < 0 || end.y < 0 || end.x >= viewer.clientWidth || end.y >= viewer.clientHeight) return cancel()
+    const mode = gesture.mode === 'replace' ? modifier(e) : gesture.mode
+    const hit = hitAt(gesture)
+    if (!hit) return mode === 'replace' ? commit([], {kind:'clear'}) : cancel()
+    const mol = getMol()
+    // A Ctrl double-click must toggle the component against the original
+    // selection, not against the already toggled first atom.
+    const base = previous?.mode === mode && previous.mol === mol ? previous.base : selected
+    set(combine(selected, hitIds(hit), mode))
+    pending = { x, y, hit, mode, base, mol, timer:setTimeout(singleClick, doubleClickMs) }
+    onSelection?.([...selected], mode === 'replace' ? {kind:'click', ...hit} : {kind:'modify', mode, ...hit})
+  }, { signal })
+  layer.addEventListener('dblclick', e => {
+    if (!pending || e.button !== 0) return
+    e.preventDefault()
+    const {base, hit, mode, mol} = pending
+    if (mol !== getMol()) return cancel()
+    const ids = connected(mol, hit.id ?? hit.bond.a)
+    commit(combine(base, ids, mode), {kind:'connected', ...hit})
   }, { signal })
   for (const type of ['pointercancel', 'lostpointercapture']) {
     layer.addEventListener(type, e => {
@@ -176,7 +273,7 @@ export function bindSelection(viewer, { getProjection, getMol, onSelection, onDe
   win.addEventListener('blur', cancel, { signal })
   layer.addEventListener('keydown', e => {
     if (e.target !== layer || e.isComposing || (e.altKey && e.key !== 'Escape')) return
-    const all = (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a'
+    const all = !e.shiftKey && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a'
     const erase = !e.ctrlKey && !e.metaKey && (e.key === 'Delete' || e.key === 'Backspace')
     if (!all && !erase && e.key !== 'Escape') return
     e.preventDefault()
@@ -185,16 +282,19 @@ export function bindSelection(viewer, { getProjection, getMol, onSelection, onDe
     if (gesture) {
       if (e.key === 'Escape') cancel()
     } else if (erase) {
+      cancel()
       if (selected.size) onDelete?.([...selected])
-    } else if (all && !e.shiftKey) {
+    } else if (all) {
       commit(getMol().atoms.map(a => a.id), { kind: 'all' })
     } else if (selected.size) commit([], { kind: 'clear' })
+    else cancel()
   }, { signal })
 
   // The 3D editor handles wheel events on its host; the software view uses a canvas.
   layer.addEventListener('wheel', e => {
     e.preventDefault()
     if (gesture) return
+    hover(null)
     const target = doc.elementsFromPoint(e.clientX, e.clientY).find(el => viewer.contains(el))
     target?.dispatchEvent(new win.WheelEvent('wheel', e))
     win.requestAnimationFrame(refresh)
@@ -217,7 +317,7 @@ export function bindSelection(viewer, { getProjection, getMol, onSelection, onDe
       instructed = true
     },
     get: () => [...selected],
-    set,
+    set, refresh,
     clear: () => set([]),
     destroy() {
       cancel()

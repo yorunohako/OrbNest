@@ -1,5 +1,6 @@
 import { ELEMENTS, findHydrogenSites, validateMol } from './molecule.mjs'
 import { preset } from './catalog.mjs'
+import { assertLocks, graph, guardEdit, openValence, radius } from './structure-check.mjs'
 
 const rad = Math.PI / 180
 const axes = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }
@@ -37,16 +38,6 @@ function selection(mol, ids) {
     if (!byId.has(id)) throw new Error('所选原子已不存在，请重新选择')
     return byId.get(id)
   })
-}
-function graph(mol) {
-  const atoms = new Map(mol.atoms.map(a => [a.id, a]))
-  const links = new Map(mol.atoms.map(a => [a, []]))
-  for (const bond of mol.bonds) {
-    const a = atoms.get(bond.a), b = atoms.get(bond.b)
-    links.get(a).push({ atom: b, order: bond.order })
-    links.get(b).push({ atom: a, order: bond.order })
-  }
-  return links
 }
 
 function measure(atoms) {
@@ -99,22 +90,13 @@ function setGeometry(mol, picked, value) {
   }
 }
 
-// 仅供几何草图使用的常见中性价态与近似键长（Å）。不推断电荷、自旋或多重键。
-const valence = { H:1, B:3, C:4, N:3, O:2, F:1, Si:4, P:3, S:2, Cl:1, Br:1, I:1 }
-const radius = { H:.31, B:.84, C:.76, N:.71, O:.66, F:.57, Si:1.11, P:1.07, S:1.05, Cl:1.02, As:1.19, Se:1.20, Br:1.20, I:1.39 }
+// 仅供几何草图使用的近似键长（Å）。
 const hydrogenLength = { H:.74, B:1.19, C:1.09, N:1.01, O:.96, F:.92, Si:1.48, P:1.42, S:1.34, Cl:1.27, Br:1.41, I:1.61 }
 function lengthFor(a, b, order = 1) {
   if (a === 'H' || b === 'H') return hydrogenLength[a === 'H' ? b : a]
   if (!radius[a] || !radius[b]) return undefined
   if (a === 'C' && b === 'C') return [0,1.54,1.34,1.20,1.395][order]
   return (radius[a]+radius[b]) * [0,1,.87,.78,.92][order]
-}
-function openValence(atom, neighbors) {
-  const used = neighbors.reduce((n, v) => n + (v.order === 4 ? 1.5 : v.order), 0)
-  const count = valence[atom.element] - used
-  if (!Number.isInteger(count) || count < 0 || atom.charge || atom.formalCharge || atom.radical)
-    throw new Error(atom.id + ' 的中性价态不明确，请核对元素与键级或手动成键')
-  return count
 }
 // 与坐标推断成键时的近邻阈值一致，未知元素只检查明显重叠。
 function clearance(a,b) {
@@ -165,8 +147,6 @@ function fillHydrogens(mol, atoms, newId) {
   const links = graph(mol)
   const added = new Map()
   for (const atom of atoms.filter(a => a.element !== 'H')) {
-    if (links.get(atom).some(n => n.atom.element === 'H' && (n.order !== 1 || links.get(n.atom).length !== 1)))
-      throw new Error(atom.id + ' 所连氢的归属或键级不明确，请手动核对')
     for (const direction of vacantDirections(atom, links)) {
       const h = { id: newId('H'), element: 'H' }
       put(h, plus(xyz(atom),times(direction,hydrogenLength[atom.element])))
@@ -369,12 +349,13 @@ function setBond(mol, ids, op) {
   }
 }
 
-export function editMolecule(mol, op) {
+export function editMolecule(mol, op, { locks = [], settings = {charge:0,multiplicity:1} } = {}) {
   const next = structuredClone(validateMol(mol))
   if (!op || typeof op.type !== 'string') throw new Error('缺少构建操作')
   const ids = op.ids === undefined ? [] : op.ids
   const picked = selection(next,ids)
   const targets = picked.length ? picked : next.atoms
+  guardEdit({mol,settings},op,locks)
   if (op.type === 'clear') return { atoms:[], bonds:[] }
   if (next.connectivityUnresolved) throw new Error('原文连接表未解析，无法安全编辑结构')
   if (!targets.length && !['add','fragment'].includes(op.type)) throw new Error('请先放置原子')
@@ -425,9 +406,14 @@ export function editMolecule(mol, op) {
       break
     }
     case 'geometry': setGeometry(next,picked,op.value); break
-    case 'tidy': tidy(next,new Set(targets)); break
+    case 'tidy': {
+      const fixed = new Set(locks)
+      tidy(next,new Set(targets.filter(a => !fixed.has(a.id))))
+      break
+    }
     default: throw new Error('未知的构建操作')
   }
+  assertLocks(mol,next,locks)
   if (!next.atoms.length) return { atoms:[], bonds:[] }
   if (next.example || !next.source || op.type === 'tidy') next.source = '几何草图 · 未优化'
   delete next.example

@@ -370,7 +370,7 @@ export function mount(el,ctx) {
         filter.append(control)
       }
       geometry.hidden = false
-      view = moleculeView($('.iv-canvas'),{atoms,bonds:data.bonds,onPick:index => {
+      view = moleculeView($('.iv-canvas'),{atoms,bonds:data.bonds,...ctx.cameraFor?.(atoms,file),onPick:index => {
         center.value = String(index)
         refresh()
       }})

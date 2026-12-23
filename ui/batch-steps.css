@@ -1,0 +1,138 @@
+dialog.batch-steps {
+  --bs-pad:22px;
+  padding:0;
+  width:min(1010px,95vw);
+  max-width:95vw;
+  max-height:94dvh;
+  background:#fafaf9fa;
+  font-size:13px;
+  overflow:hidden;
+}
+dialog.batch-steps[open] {
+  display:grid;
+  grid-template-rows:auto auto auto minmax(0,1fr) auto;
+}
+.batch-steps .bs-head,.batch-steps .bs-toolbar,.batch-steps .bs-foot {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  padding:14px var(--bs-pad);
+}
+.batch-steps .bs-head {justify-content:space-between;padding-bottom:8px}
+.batch-steps h2 {font-size:18px;margin:0;letter-spacing:-.25px}
+.bs-parameters {
+  display:grid;
+  grid-template-columns:1fr 1fr 1.12fr;
+  gap:14px;
+  padding:0 var(--bs-pad) 18px;
+  border-bottom:1px solid var(--line);
+}
+.bs-parameters label {margin:0;font-size:12px;min-width:0}
+.bs-parameters :is(input,select) {
+  display:block;
+  margin:6px 0 0;
+  height:35px;
+  width:100%;
+  font-size:13px;
+  font-weight:400;
+  box-shadow:0 1px 2px #1111;
+}
+.bs-parameters :disabled {background:#eee}
+.batch-steps .bs-toolbar {padding-block:10px;gap:4px;background:white}
+.bs-toolbar strong {margin-right:7px;font-weight:600}
+.bs-toolbar small {margin-left:auto}
+.bs-toolbar button,.bs-head button {font-size:12px;padding:5px 9px}
+.bs-list {
+  overflow:auto;
+  overscroll-behavior:contain;
+  background:white;
+  max-height:min(410px,52dvh);
+  min-height:0;
+}
+.bs-list table {
+  table-layout:fixed;
+  border-spacing:0;
+  width:100%;
+  text-align:left;
+  font-size:13px;
+  line-height:1.5;
+}
+.bs-list th,.bs-list td {
+  text-align:left;
+  font-weight:400;
+  padding:13px 9px;
+  overflow-wrap:anywhere;
+  vertical-align:middle;
+}
+.bs-list th:first-child {width:26%;padding-left:var(--bs-pad)}
+.bs-list th:nth-child(2) {width:14%}
+.bs-list th:nth-child(3) {width:17%}
+.bs-list th:nth-child(4) {width:21%}
+.bs-list :is(th,td):last-child {padding-right:var(--bs-pad)}
+.bs-list thead th {
+  position:sticky;
+  z-index:1;
+  top:0;
+  padding-block:8px;
+  background:#f4f4f3f7;
+  color:var(--muted);
+  font-size:12px;
+  font-weight:550;
+  box-shadow:inset 0 -1px var(--line),inset 0 1px var(--line);
+  backdrop-filter:blur(14px);
+}
+.bs-list tbody tr+tr > * {border-top:1px solid var(--line)}
+.bs-list tbody tr:hover {background:#f7f7f6}
+.bs-list tbody tr.bs-selected {background:#f1f3f6}
+.bs-list tbody tr.bs-conflict.bs-selected {background:#fff6ef}
+.bs-list label {display:flex;gap:10px;align-items:center;cursor:pointer;margin:0}
+.bs-list label:has(:disabled) {cursor:default}
+.bs-list input[type=checkbox] {
+  flex:none;
+  margin:0;
+  width:16px;
+  height:16px;
+  cursor:inherit;
+  accent-color:#25272b;
+}
+.bs-list b {display:block;font-weight:600}
+.bs-list small {display:block;margin-top:3px;font-weight:400}
+.bs-list .bs-raw {color:#86531b}
+.bs-list td {user-select:text}
+.bs-list :is(del,ins) {display:block;text-decoration:none}
+.bs-list del {color:var(--muted);font-size:12px}
+.bs-list ins {margin-top:2px;font-weight:650}
+.bs-list .bs-note {font-size:12px;color:var(--muted)}
+.bs-note strong,.batch-steps .bs-error {display:block;color:#923e28;font-weight:550}
+.bs-note strong + span {display:block;margin-top:3px}
+.batch-steps .bs-foot {border-top:1px solid var(--line)}
+.bs-foot p {margin-right:auto;max-height:60px;overflow:auto;user-select:text;font-size:12px}
+.bs-foot button {flex-shrink:0}
+@media(max-width:740px) {
+  dialog.batch-steps {--bs-pad:14px}
+  .bs-parameters {gap:8px}
+  .bs-toolbar small {display:none}
+  .bs-list table,.bs-list tbody {display:block}
+  .bs-list thead {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  .bs-list tbody tr {display:grid;grid-template-columns:1fr 1fr 1.2fr;gap:9px;padding:12px var(--bs-pad);border-top:1px solid var(--line)}
+  .bs-list tbody tr :is(th,td) {width:auto;border:0;padding:0}
+  .bs-list tbody th,.bs-list .bs-note {grid-column:1/-1}
+  .bs-list td[data-field]::before {display:block;font-size:12px;color:var(--muted);margin-bottom:2px}
+  .bs-list td[data-field=method]::before {content:'方法'}
+  .bs-list td[data-field=basis]::before {content:'基组'}
+  .bs-list td[data-field=solvent]::before {content:'溶剂与模型'}
+}
+@media(max-width:500px) {
+  .bs-parameters {grid-template-columns:1fr 1fr}
+  .bs-parameters label:nth-child(3) {grid-column:1/-1}
+  .batch-steps .bs-foot {flex-wrap:wrap}
+  .bs-foot p {flex-basis:100%}
+  .bs-foot button:first-of-type {margin-left:auto}
+}
+@media(max-height:500px) {
+  .batch-steps .bs-head,.batch-steps .bs-toolbar,.batch-steps .bs-foot {padding-block:6px}
+  .bs-parameters {padding-bottom:8px}
+}
+@media(prefers-reduced-motion:reduce) {
+  .batch-steps button {transition:none;transform:none}
+}

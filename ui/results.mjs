@@ -205,18 +205,44 @@ export function parseLog(text, source = '') {
     }
   }
   if (!steps.length || lines.slice(start).some(line => line.trim())) steps.push(parseStep(lines, start, lines.length))
-  return {
+  // V8 may otherwise keep the entire log alive via short slices of evidence
+  // lines in project history, even after the caller releases the original.
+  return structuredClone({
     ...summarize(steps), steps,
     id: crypto.randomUUID(), source, label: sourceLabel(source),
     active: false, available: Boolean(source.trim()), branch: '', review: '', stepId: '', stepIssue: '', restartOf: '', stabilityId: '',
-  }
+  })
 }
 
 // 调用方已将日志原文与摘要核对。所有科学字段均取自本次解析，草稿关联另由 checkSteps 重建。
 export function restoreRecord(record, text) {
+  return rebind(record,parseLog(text,record.source))
+}
+function rebind(record,parsed) {
   const {id,source,digest,active,review,branch,stepId,restartOf,stabilityId = ''} = record
-  return {...parseLog(text,source), id,digest,active,review,branch,stepId,restartOf,stabilityId,
+  return {...parsed,id,source,digest,active,review,branch,stepId,restartOf,stabilityId,
     ...(record.thermoReference === true ? {thermoReference:true} : {})}
+}
+
+// Project records retain only a detached summary. The worker receives no
+// project, task access, or writable desktop bridge and owns one parse.
+export async function readResult(text,source,record) {
+  let parsed
+  if (text.length<4*1024**2 || typeof Worker==='undefined') parsed=parseLog(text,source)
+  else {
+    const worker=new Worker(new URL('./results-worker.mjs',import.meta.url),{type:'module'})
+    try {
+      parsed=await new Promise((resolve,reject)=>{
+        worker.onmessage=({data})=>data.error ? reject(Error(data.error)) : resolve(data.result)
+        worker.onerror=worker.onmessageerror=e=>{
+          e.preventDefault?.()
+          reject(Error('日志解析未完成，请核对文件或重新导入。'))
+        }
+        worker.postMessage({text,source})
+      })
+    } finally { worker.terminate() }
+  }
+  return record ? rebind(record,parsed) : parsed
 }
 
 function summarize(steps) {
@@ -391,6 +417,14 @@ export function vibrationCount(atoms) {
   return 3 * atoms.length - (linear ? 5 : 6)
 }
 
+// 普通分子的频率表必须完整，才能根据已读数值判断有没有虚频。单原子 H· 另行核对。
+export function frequencyIssue(record) {
+  if (record.invalidFrequencies) return '振动频率含无效值'
+  if (!record.frequencies.length) return '未见振动频率'
+  if (record.frequencies.length !== vibrationCount(record.geometry)) return '振动频率数与分子自由度不符'
+  return ''
+}
+
 // 本项目的保守拦截条件。低于阈值仍需人工复核，不等同于波函数或极小值已获确认。
 export function spinContaminationIssue(record) {
   if (!Number.isInteger(record.multiplicity) || record.multiplicity < 1 ||
@@ -401,6 +435,54 @@ export function spinContaminationIssue(record) {
     return '自旋偏差超过项目筛查限值，S² 期望 ' + expected + '，允许偏差 ' + Number(limit.toFixed(6))
   }
   return ''
+}
+
+function matchesStability(r, s) {
+  return s.kind === 'stability' && s.available && s.source.trim() &&
+    (s.electronic === r.electronic || s.unstableEnergies?.includes(r.electronic)) &&
+    sameGeometry(s, r) && !difference(s, r, {...modelFields,...stateFields}) &&
+    key(r.scfMethod) === key(s.scfMethod)
+}
+
+function usableStability(r, s) {
+  return !runIssue(s) && s.stability === 'stable' &&
+    (!r.stabilityId || r.stabilityId === s.id) &&
+    (!s.branch || s.branch === r.branch) && (!s.stepId || !r.stepId || s.stepId === r.stepId)
+}
+
+function usesStability(r, s) {
+  if (r.stabilityId === s.id) return true
+  if (!r.active || r.kind !== 'calculation' || !matchesStability(r,s)) return false
+  if (s.stability === 'unstable' || s.unstableEnergies?.includes(r.electronic)) return true
+  return r.stability !== 'stable' && r.branch !== 'H·' && usableStability(r,s)
+}
+
+// An implicit stability match can also disappear. Never silently adopt a
+// different check or turn a restart into an approved original calculation.
+export function removeRecord(records, id) {
+  const target = records.find(r => r.id === id)
+  if (!target) throw new Error('找不到这条结果记录')
+  const affected = new Set([id])
+  const restarts = new Map()
+  for (const r of records) {
+    if (r.restartOf) {
+      if (!restarts.has(r.restartOf)) restarts.set(r.restartOf, [])
+      restarts.get(r.restartOf).push(r.id)
+    }
+    if (usesStability(r,target)) affected.add(r.id)
+  }
+  for (const parent of affected) {
+    for (const child of restarts.get(parent) || []) affected.add(child)
+  }
+  const remaining = records.filter(r => r !== target).map(r => {
+    if (!affected.has(r.id)) return r
+    const next = {...r, active:false}
+    if (r.stabilityId === id) next.stabilityId = ''
+    if (r.restartOf === id) next.restartOf = ''
+    delete next.thermoReference
+    return next
+  })
+  return {remaining, affected:affected.size - 1}
 }
 
 function assess(record, records) {
@@ -432,9 +514,8 @@ function assess(record, records) {
         (r.zpe != null && r.zpe !== 0)) return exclude('H· 应为无振动模式的单原子热化学结果')
   } else {
     if (!r.optimized) return exclude('未确认优化收敛')
-    if (!r.frequencies.length || r.invalidFrequencies || r.frequencies.length !== vibrationCount(r.geometry)) {
-      return exclude('振动频率缺失或与分子自由度不符')
-    }
+    const issue = frequencyIssue(r)
+    if (issue) return exclude(issue)
     if (r.imaginary.length > 1 || r.imaginary.some(f => f <= -30))
       return exclude('虚频超过本项目极小值筛查范围，请检查振型并重新优化')
   }
@@ -443,17 +524,12 @@ function assess(record, records) {
   if ((r.multiplicity > 1 || /^U/i.test(r.scfMethod)) && (!Number.isFinite(r.spinBefore) || !Number.isFinite(r.spinAfter))) {
     return review('缺少自旋证据')
   }
-  const checks = records.filter(s => s.kind === 'stability' && s.available && s.source.trim() &&
-    (s.electronic === r.electronic || s.unstableEnergies?.includes(r.electronic)) &&
-    sameGeometry(s, r) && !difference(s, r, {...modelFields,...stateFields}) &&
-    key(r.scfMethod) === key(s.scfMethod))
+  const checks = records.filter(s => matchesStability(r,s))
   if (checks.some(s => s.unstableEnergies?.includes(r.electronic)))
     return exclude('原电子态的波函数不稳定，需对新波函数重新优化并计算频率')
   if (checks.some(s => s.stability === 'unstable')) return exclude('对应波函数不稳定')
   if (r.stabilityId || (r.stability !== 'stable' && r.branch !== 'H·')) {
-    const usable = checks.filter(s => !runIssue(s) && s.stability === 'stable' &&
-      (!r.stabilityId || r.stabilityId === s.id) &&
-      (!s.branch || s.branch === r.branch) && (!s.stepId || !r.stepId || s.stepId === r.stepId))
+    const usable = checks.filter(s => usableStability(r,s))
     if (!usable.length && r.stabilityId) return review('指定的稳定性证据缺失或与结果不匹配')
     if (!usable.length) return review('缺少对应结构、方法和电子能一致的稳定性证据')
     if (usable.length > 1) return review('对应多份稳定性证据，需核对归属')

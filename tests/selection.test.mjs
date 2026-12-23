@@ -2,8 +2,201 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
+import { bindSelection } from '../ui/selection.mjs'
+import { glycerol } from './fixtures/molecules.mjs'
 
-const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright')
+// Orthographic projection of the two overlapping H atoms in the bundled
+// glycerol preset, at 640 × 480 with yaw = 15°. Smaller z faces the camera.
+const points = [
+  {id:'H9', x:334.298, y:271.630, z:112.413, r:18.857},
+  {id:'H12', x:330.053, y:290.138, z:-137.091, r:18.857},
+]
+
+function scene(t, options = {}) {
+  const mol = glycerol()
+  mol.atoms.push({id:'He15', element:'He', x:8, y:8, z:8})
+  const hovered = [], changes = [], singles = []
+  let capture, render, layer
+  const win = Object.assign(new EventTarget(), {
+    devicePixelRatio:2, ResizeObserver: class { observe() {} disconnect() {} },
+    requestAnimationFrame(fn) { render = fn; return 1 }, cancelAnimationFrame() { render = null },
+  })
+  const rect = {left:32.5, top:61.75, width:640, height:480}
+  const ctx = new Proxy({}, {get: (obj, k) => obj[k] ?? (() => {})})
+  const doc = {
+    defaultView:win,
+    createElement:() => Object.assign(new EventTarget(), {
+      setAttribute() {}, focus() {}, append(canvas, status) { this.status = status },
+      clientWidth:640, clientHeight:480, getBoundingClientRect:() => rect, getContext:() => ctx,
+      setPointerCapture(id) { capture = id }, hasPointerCapture:id => capture === id,
+      releasePointerCapture() { capture = null }, remove() {},
+    })
+  }
+  const viewer = {
+    ownerDocument:doc, after(el) { layer = el }, parentElement:{querySelector:() => null},
+    clientWidth:640, clientHeight:480, getBoundingClientRect:() => rect,
+  }
+  const api = bindSelection(viewer, {
+    getMol:() => mol, getProjection:() => points,
+    onHover:hit => hovered.push(hit), onSelection:(ids, info) => changes.push([ids, info]),
+    onSingleClick:(ids, info) => singles.push([ids, info]), ...options
+  })
+  api.enable(true)
+  t.after(() => api.destroy())
+  function send(type, x = 334, y = 272, extra) {
+    layer.dispatchEvent(Object.assign(new Event(type), {
+      button:0, pointerId:1, isPrimary:true, clientX:x + rect.left, clientY:y + rect.top, ...extra
+    }))
+    const draw = render
+    render = null
+    draw?.()
+  }
+  function click(extra) {
+    send('pointerdown', 334, 272, extra)
+    send('pointerup', 334, 272, extra)
+  }
+  return {api, send, click, hovered, changes, singles, win, status:layer.status}
+}
+
+test('选取 · 甘油 15° 旧接口按可见球面命中 H12，反向框选包含 H9 和 H12', t => {
+  const {api, click, send, status, changes} = scene(t)
+  click()
+  assert.deepEqual(api.get(), ['H12'])
+  send('pointerdown', 341, 295)
+  send('pointermove', 324, 268)
+  assert.match(status.textContent, /预选 2 .*遮挡/)
+  assert.deepEqual(api.get(), ['H12'])
+  send('pointerup', 324, 268)
+  assert.deepEqual(changes.at(-1), [['H9','H12'], {kind:'box'}])
+})
+
+test('选取 · 悬停与单击使用相同画布局部 CSS 坐标和可见键，空白尊重拾取器结果', t => {
+  let hit = {id:'H12'}
+  const {api, hovered, send, click} = scene(t, {
+    pick:(x,y) => x === 334 && y === 272 ? hit : null,
+  })
+  send('pointermove')
+  send('pointermove')
+  assert.deepEqual(hovered, [{id:'H12'}])
+  click()
+  assert.deepEqual(api.get(), ['H12'])
+  hit = {bond:{a:'C5', b:'H12', order:1}}
+  send('pointermove')
+  assert.deepEqual(hovered.at(-1), hit)
+  send('pointerleave')
+  assert.equal(hovered.at(-1), null)
+  click()
+  assert.deepEqual(api.get(), ['C5','H12'])
+  hit = null
+  click()
+  assert.deepEqual(api.get(), [])
+})
+
+test('选取 · 双击原子或键只选所在连通结构，Ctrl 双击从首次点选前的集合切换', t => {
+  t.mock.timers.enable({apis:['setTimeout']})
+  for (const hit of [{id:'H12'}, {bond:{a:'C5', b:'H12', order:1}}]) {
+    const {api, click, send, singles, changes} = scene(t, {pick:() => hit})
+    function twice(keys) {
+      click(keys)
+      click(keys)
+      send('dblclick', 334, 272, keys)
+      t.mock.timers.tick(1000)
+    }
+    const ids = glycerol().atoms.map(a => a.id)
+    twice()
+    assert.deepEqual(api.get(), ids)
+    assert.equal(changes.at(-1)[1].kind, 'connected')
+    api.set(['He15','H12'])
+    twice({ctrlKey:true})
+    assert.deepEqual(api.get(), ['He15', ...ids.filter(id => id !== 'H12')])
+    assert.deepEqual(singles, [])
+  }
+})
+
+test('选取 · 普通单击才触发位点，修饰键、框选及取消不能误触', t => {
+  t.mock.timers.enable({apis:['setTimeout']})
+  const {api, click, send, singles, win} = scene(t, {pick:() => ({id:'H12'})})
+  click()
+  assert.deepEqual(singles, [])
+  t.mock.timers.tick(1000)
+  assert.deepEqual(singles, [[['H12'], {kind:'click', id:'H12'}]])
+  api.set(['He15'])
+  click({shiftKey:true})
+  assert.deepEqual(api.get(), ['He15','H12'])
+  click({altKey:true})
+  assert.deepEqual(api.get(), ['He15'])
+  click({ctrlKey:true})
+  assert.deepEqual(api.get(), ['He15','H12'])
+  click({metaKey:true})
+  assert.deepEqual(api.get(), ['He15'])
+  send('pointerdown', 330, 270)
+  send('pointerup', 334, 270)
+  assert.deepEqual(api.get(), [])
+  t.mock.timers.tick(1000)
+  for (const cancel of [() => win.dispatchEvent(new Event('blur')), () => send('blur'),
+    () => send('keydown', 0, 0, {key:'Escape'}), () => api.enable(false), () => api.clear()]) {
+    click()
+    cancel()
+    t.mock.timers.tick(1000)
+    api.enable(true)
+  }
+  assert.equal(singles.length, 1)
+})
+
+test('选取 · Esc、失焦、捕获丢失和指针取消均保留框选前的原子', t => {
+  const {api, send, changes, win} = scene(t)
+  api.set(['He15'])
+  for (const type of ['keydown','blur','window-blur','pointercancel','lostpointercapture']) {
+    send('pointerdown', 310, 262)
+    send('pointermove', 360, 300)
+    if (type === 'window-blur') win.dispatchEvent(new Event('blur'))
+    else send(type, 0, 0, {key:'Escape'})
+    send('pointerup', 360, 300)
+    assert.deepEqual(api.get(), ['He15'])
+    assert.equal(changes.length, 0)
+  }
+})
+
+test('选取 · 连续点击不同位点各触发一次，切换分子或销毁后不再触发旧回调', t => {
+  t.mock.timers.enable({apis:['setTimeout']})
+  let mol = glycerol()
+  const {api, click, send, singles} = scene(t, {
+    getMol:() => mol, pick:(x,y) => x === 334 && y === 272 ? {id:'H12'} : {id:'H7'}
+  })
+  click()
+  send('pointerdown', 483, 160)
+  send('pointerup', 483, 160)
+  t.mock.timers.tick(1000)
+  assert.deepEqual(singles.map(([,info]) => info.id), ['H12','H7'])
+  click()
+  mol = glycerol()
+  t.mock.timers.tick(1000)
+  click()
+  api.destroy()
+  t.mock.timers.tick(1000)
+  assert.equal(singles.length, 2)
+})
+
+test('选取 · 修饰键框选基于原选区，移动预览不累计切换', t => {
+  t.mock.timers.enable({apis:['setTimeout']})
+  const {api, send, singles} = scene(t)
+  api.set(['He15','H12'])
+  function box(keys) {
+    send('pointerdown', 320, 260, keys)
+    send('pointermove', 340, 300, keys)
+    send('pointermove', 340, 278, keys)
+    send('pointerup', 340, 300, keys)
+  }
+  box({ctrlKey:true})
+  assert.deepEqual(api.get(), ['He15','H9'])
+  box({shiftKey:true})
+  assert.deepEqual(api.get(), ['He15','H9','H12'])
+  box({altKey:true})
+  assert.deepEqual(api.get(), ['He15'])
+  t.mock.timers.tick(1000)
+  assert.deepEqual(singles, [])
+})
+
 const ui = new URL('../ui/', import.meta.url)
 const fixture = `<!doctype html><meta charset="utf-8">
 <link href="style.css" rel="stylesheet"><link href="selection.css" rel="stylesheet">
@@ -41,6 +234,7 @@ window.api = bindSelection(viewer, {getMol:()=>mol, getProjection,
 </script>`
 
 test('框选、点击与键盘（离线无头 Edge）', async t => {
+  const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright')
   const browser = await chromium.launch({headless:true, args:['--disable-background-networking'],
     channel:'msedge', executablePath:process.env.EDGE_PATH})
   t.after(() => browser.close())
@@ -162,6 +356,10 @@ test('框选、点击与键盘（离线无头 Edge）', async t => {
       await page.getByRole('button',{name:'复位'}).click()
       await click(0,110)
       assert.deepEqual(await selected(), ['O','H'])
+      await page.evaluate(() => api.clear())
+      await mouse.dblclick(x - 40, y + 110)
+      assert.deepEqual(await selected(), ['O','H'])
+      assert.equal((await last())[1].kind, 'connected')
       await page.evaluate(() => api.enable(false))
       await click(0,110)
       await page.evaluate(() => { api.enable(true); api.destroy() })

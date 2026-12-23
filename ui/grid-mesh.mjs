@@ -93,7 +93,30 @@ export function prepareGrid(raw) {
   })
   // The input has no connectivity. Limit pair searches on very large atom lists.
   const bonds=atoms.length<=2000 ? inferBonds(atoms) : []
-  return {...raw,atoms,bonds,min,max,inverse}
+  // Compact JSON number arrays before sending the scalar fields to the worker.
+  const samples=v=>Array.isArray(v)?Float64Array.from(v):v
+  return {...raw,values:samples(values),potential:samples(potential),atoms,bonds,min,max,inverse}
+}
+
+export function sameAtoms(a,b,tolerance=0) {
+  return a.length===b?.length && a.every((atom,i)=>atom.element===b[i].element &&
+    ['x','y','z'].every(k=>Math.abs(atom[k]-b[i][k])<=tolerance))
+}
+
+// The desktop validates a generated ESP pair before returning a combined field.
+// Apply the same strict lattice and atom checks to two independently chosen Cubes.
+export function mapPotential(density,field) {
+  const same=(a,b)=>a.every((n,i)=>n===b[i])
+  if(density.orbital || field.orbital || density.min<0 || !['cube','density'].includes(density.kind) ||
+    field.kind!=='cube' || density.potential || field.potential)
+    throw Error('请先导入非负的电子密度，再选择单一静电势 Cube。请勿使用轨道文件。')
+  if(!same(density.dims,field.dims) || !same(density.origin,field.origin) ||
+     !density.axes.every((axis,i)=>same(axis,field.axes[i])) || !sameAtoms(density.atoms,field.atoms))
+    throw Error('密度和静电势的原子、原点或格点不一致，请选择同一结构和网格的 Cube。')
+  if(density.values.every((n,i)=>n===field.values[i]))
+    throw Error('两份标量数据完全相同，请另选静电势 Cube。')
+  return {...density,kind:'esp',potential:field.values,name:density.name+' · '+field.name,
+    note:'按选择顺序将静电势映射到电子密度，请核对两份 Cube 的物理量与原子单位。'}
 }
 
 export function initialLevel(g) {
@@ -107,7 +130,7 @@ export function initialLevel(g) {
 // Six tetrahedra share the body diagonal 000–111. Their face diagonals agree
 // between neighboring voxels, even on skew axes or after reversing handedness.
 const ring=[4,6,2,3,1,5,4]
-export function isosurface(g, level) {
+function* surfaceSlices(g, level) {
   if (!Number.isFinite(level)) throw Error('等值必须为有限数字。')
   const {values,origin,axes,inverse,potential,dims:[nx,ny,nz]}=g
   const sx=ny*nz, sy=nz
@@ -170,15 +193,41 @@ export function isosurface(g, level) {
     }
   }
   if (level>=g.min && level<=g.max) {
-    for(let x=0;x<nx-1;x++) for(let y=0;y<ny-1;y++) for(let z=0;z<nz-1;z++) {
-      base=x*sx+y*sy+z
-      let mask=0
-      for(let k=0;k<8;k++) {
-        const v=values[base+steps[k]]
-        if (level>=0 ? v>level : v<level) mask|=1<<k
+    // Split unusually wide slices too, so the local fallback can yield on 2×1024×1024 grids.
+    const rows=Math.max(1,Math.floor(8192/(nz-1)))
+    for(let x=0;x<nx-1;x++) for(let y=0;y<ny-1;y++) {
+      for(let z=0;z<nz-1;z++) {
+        base=x*sx+y*sy+z
+        let mask=0
+        for(let k=0;k<8;k++) {
+          const v=values[base+steps[k]]
+          if (level>=0 ? v>level : v<level) mask|=1<<k
+        }
+        if(mask!==0 && mask!==255) for(let j=0;j<6;j++) tetra(j,mask)
       }
-      if(mask!==0 && mask!==255) for(let j=0;j<6;j++) tetra(j,mask)
+      if(y===ny-2 || (y+1)%rows===0) yield (x+(y+1)/(ny-1))/(nx-1)
     }
   }
   return {level,clipped,vertices:new Float32Array(vertices),triangles:new Uint32Array(triangles)}
+}
+
+export function isosurface(grid,level) {
+  const slices=surfaceSlices(grid,level)
+  let result
+  do result=slices.next(); while(!result.done)
+  return result.value
+}
+
+export function* extractMeshes(grid,levels) {
+  const meshes=[]
+  for(const level of levels) {
+    const slices=surfaceSlices(grid,level)
+    let result=slices.next()
+    while(!result.done) {
+      yield (meshes.length+result.value)/levels.length
+      result=slices.next()
+    }
+    meshes.push(result.value)
+  }
+  return meshes
 }

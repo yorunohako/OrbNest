@@ -1,6 +1,6 @@
 {
   "name": "orbnest",
-  "version": "0.5.0",
+  "version": "1.0.0",
   "private": true,
   "license": "MIT",
   "description": "Offline molecular workbench for Gaussian 16 on Windows",
@@ -9,7 +9,7 @@
   },
   "scripts": {
     "test": "node --test --test-concurrency=2 \"tests/*.test.mjs\"",
-    "test:desktop-ui": "node tests/workbench.cjs && node tests/modeling.cjs && node tests/special.cjs && node tests/live-queue.cjs"
+    "test:desktop-ui": "node tests/workbench.cjs && node tests/modeling.cjs && node tests/special.cjs && node tests/live-queue.cjs && node tests/workspace.cjs && node tests/param-guard.cjs && node tests/camera-resize.cjs && node tests/navigation.cjs && node tests/navigation.cjs --software && node tests/path-view.test.mjs --browser && node tests/builder.test.mjs --browser && node tests/geometry-tools.test.mjs --browser && node tests/energy-view.test.mjs --browser && node tests/panels.test.mjs --browser && node tests/studio.test.mjs --browser"
   },
   "devDependencies": {
     "playwright": "1.62.1",

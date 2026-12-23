@@ -9,13 +9,24 @@ foreach ($name in @('README.md','rust-notices.txt','COPYRIGHT-library.html','rus
 if ($ListFiles) { return $files.Keys }
 . (Join-Path $PSScriptRoot 'release-audit.ps1')
 $version = (Get-Content -LiteralPath (Join-Path $root 'src-tauri\tauri.conf.json') -Raw | ConvertFrom-Json).version
+$headings = @{
+    'README.md' = "# OrbNest $version · Windows x64 便携版"
+    'notices\README.md' = "# OrbNest $version 第三方软件与数据来源"
+    'notices\rust-notices.txt' = "OrbNest $version for Windows"
+}
+foreach ($guide in $headings.Keys) {
+    $heading = Get-Content -Encoding UTF8 -LiteralPath (Join-Path $root $files[$guide]) -TotalCount 1
+    if ($heading -cne $headings[$guide]) {
+        throw "Check product name and release version in $guide"
+    }
+}
 $binary = Get-Item -LiteralPath (Join-Path $root $files['OrbNest.exe'])
 if ($version -notmatch '^\d+\.\d+\.\d+$' -or $binary.VersionInfo.ProductName -cne 'OrbNest' -or
     $binary.VersionInfo.ProductVersion -cne $version) {
     throw "Expected a matching OrbNest release build ($version)."
 }
 $frontend = Get-OrbNestFrontendHashes $root
-$out = Join-Path $root "out\OrbNest-$version"
+$out = Join-Path $root "out\OrbNest-$version-win-x64-Portable"
 if (Test-Path -LiteralPath $out) {
     $out += '-' + (Get-Date -Format 'yyyyMMdd-HHmmss')
 }
