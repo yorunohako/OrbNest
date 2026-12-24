@@ -3,6 +3,8 @@ import { atomLabels } from './molecule.mjs'
 import { draftGjf, makeGjf, makeStabilityGjf, parseGjf, patchGjf, requiresBasis, routeWords, validateField } from './gjf.mjs'
 import { BASES, METHODS, TASKS, getTask, setTask, supportsStable, openMethods, isComposite, reviewParameters } from './methods.mjs'
 import { visualInput, visualLabel, openVisual } from './visual.mjs'
+import { manualLimit } from './resources.mjs'
+import { fineSlider } from './fine-slider.mjs'
 
 const fields = {
   method: ['方法', '输入方法名或搜索常用方法', METHODS],
@@ -273,7 +275,7 @@ export function checkPending(el, notify) {
   return false
 }
 
-export function renderPanel(el, project, { onPatch, onExport, notify, onPending, getSelection = () => [], onVisualCopy }) {
+export function renderPanel(el, project, { onPatch, onExport, notify, onPending, getSelection = () => [], onVisualCopy, getCapacity }) {
   const $ = selector => el.querySelector(selector)
   let step = project.steps.find(s => s.id === project.activeId)
   const mode = el.dataset.panelMode ?? 'basic'
@@ -359,6 +361,7 @@ export function renderPanel(el, project, { onPatch, onExport, notify, onPending,
   const error = $('.param-error')
   const restore = $('[data-restore-pending]')
   const pending = new Map()
+  const resourceSliders = []
   const exportButton = $('.export-input')
   const stableButton = $('.export-stable')
   let text = '', stableText = '', parsed = parseInput(step)
@@ -449,6 +452,7 @@ export function renderPanel(el, project, { onPatch, onExport, notify, onPending,
         changes.push(`${fields[key][0]} ${original[key] ?? '未指定'} → ${settings[key] ?? '未指定'}`)
       }
     }
+    for (const slider of resourceSliders) slider.refresh()
     $('.param-changes').textContent = changes.length ? '本次修改 · ' + changes.join('，') : ''
     const origin = parsed?.allCheck ? '几何、电荷与多重度取自检查点 · Geom=AllCheck' : '原文联动 · 表单仅修改首段'
     const note = parsed && !parsed.mol && step.mol.atoms.length ? '。画布保留上次结构，未从本次原文读取坐标。' : ''
@@ -517,6 +521,7 @@ export function renderPanel(el, project, { onPatch, onExport, notify, onPending,
       } catch (e) {
         input.setAttribute('aria-invalid', 'true')
         pending.set(input, e.message)
+        for (const slider of resourceSliders) slider.refresh()
         showPending()
         if (!hadPending) onPending?.()
         return
@@ -651,6 +656,22 @@ export function renderPanel(el, project, { onPatch, onExport, notify, onPending,
       setSettings({ [input.name]: fieldValue(input) })
     })
     input.onblur = () => syncValue(input, current()[input.name])
+  }
+  for (const key of ['cores','memMB']) {
+    const input = $('[name=' + key + ']')
+    const unit = key === 'cores' ? '核' : 'MB'
+    resourceSliders.push(fineSlider(input, {
+      row:input.closest('.entry'), label:fields[key][0], unit,
+      bounds(value) {
+        if (pending.size) throw Error('请先修正未写入的参数。')
+        fieldValue(input)
+        const max = manualLimit(getCapacity?.(),key)
+        if (!Number.isSafeInteger(max)) throw Error('未取得本机预算，可直接输入。')
+        if (max < 1) throw Error('本机内存预算不足。')
+        if (max === 1) throw Error('本机上限为 1 ' + unit + '，请直接输入。')
+        return { min:1, max, step:1, message:value > max ? '当前值超过本机预算，已保留手输值。' : '' }
+      },
+    }))
   }
   bindEdit(editor, () => applyText(rawValue(text, editor.value)))
   bindEdit(stableRoute, () => commit({ stable: { route: stableRoute.value } }), updateStable)

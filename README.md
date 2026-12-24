@@ -1,7 +1,7 @@
 <p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/orbnest-dark.png">
-  <img src="docs/images/orbnest.png" width="100%" alt="OrbNest 1.0 · Gaussian 16 中文工作台，右侧是水分子的球棍模型">
+  <img src="docs/images/orbnest.png" width="100%" alt="OrbNest 1.1 · Gaussian 16 中文工作台，右侧是水分子的球棍模型">
 </picture>
 </p>
 
@@ -11,11 +11,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/yorunohako/OrbNest/releases/download/v1.0.0/OrbNest-1.0.0-win-x64-Portable.zip"><img src="docs/images/download.svg" width="238" height="48" alt="下载 OrbNest 1.0.0 Windows x64 便携版 ZIP"></a>
+  <a href="https://github.com/yorunohako/OrbNest/releases/download/v1.1.0/OrbNest-1.1.0-win-x64-Portable.zip"><img src="docs/images/download.svg" width="238" height="48" alt="下载 OrbNest 1.1.0 Windows x64 便携版 ZIP"></a>
 </p>
 
 <p align="center">
-  <b>v1.0.0</b> &nbsp;·&nbsp; 4.19 MB &nbsp;·&nbsp; Windows x64 &nbsp;·&nbsp; <a href="#verify">核对下载</a> &nbsp;·&nbsp; <a href="https://github.com/yorunohako/OrbNest/releases/tag/v1.0.0">发布页</a>
+  <b>v1.1.0</b> &nbsp;·&nbsp; 3.95 MB &nbsp;·&nbsp; Windows x64 &nbsp;·&nbsp; <a href="#verify">核对下载</a> &nbsp;·&nbsp; <a href="https://github.com/yorunohako/OrbNest/releases/tag/v1.1.0">发布页</a>
 </p>
 
 <p align="center">
@@ -40,11 +40,11 @@ OrbNest 是一款在 Windows 本机运行的中文分子工作台。你可以画
 
 ### 01　解压，创建一个空项目
 
-1. 下载 [OrbNest-1.0.0-win-x64-Portable.zip](https://github.com/yorunohako/OrbNest/releases/download/v1.0.0/OrbNest-1.0.0-win-x64-Portable.zip)。在 GitHub 的 **Assets** 中选这个 ZIP。名为 **Source code** 的两个压缩包是源码。
+1. 下载 [OrbNest-1.1.0-win-x64-Portable.zip](https://github.com/yorunohako/OrbNest/releases/download/v1.1.0/OrbNest-1.1.0-win-x64-Portable.zip)。在 GitHub 的 **Assets** 中选这个 ZIP。名为 **Source code** 的两个压缩包是源码。
 2. 右键点 ZIP，选「全部解压」。建议放在可写的短英文路径，例如 `D:\OrbNest1`。打开解压后的文件夹，找到 **OrbNest.exe**，双击启动。保留同目录下的说明、校验文件与 `notices`。
 3. 点「新建项目」，输入 `H2O`，点「新建」。新项目的画布是空的。
 
-> **从 0.5.0 升级**　先在旧版原位置处理完未结束的任务。把 1.0 解压到新文件夹，用「打开」选择已有的 `.orbp`。旧格式首次保存会要求另存副本。新版使用独立的 `Data-v1`，不会接管旧队列或自动继承旧检查点。
+> **从旧版升级**　先在原位置处理完未结束的作业。把 1.1 解压到新文件夹，用「打开」选择已有的 `.orbp`。同目录下的 `Data-v1` 保存本地设置和任务记录，分开解压不会自动带入旧记录。旧格式项目首次保存会要求另存副本。
 
 ### 02　从结构库插入水
 
@@ -181,13 +181,19 @@ OrbNest 是一款在 Windows 本机运行的中文分子工作台。你可以画
 
 <a name="changes"></a>
 
-## 1.0 有哪些变化
+## 1.1 有哪些变化
 
-从 0.5.0 升级，最先能感受到的是画布。现在可以围绕选中的原子转动、直接拖动键角和二面角，再把这个视角存进项目。计算结束后，用同一套鼠标操作查看振动、叠合结构、追踪一条中断又重试的反应路径。
+**顶栏多了一座灵动岛。** 保存项目时，橙色小球沿轨道转动，成功后画出对勾。移除步骤后，直接点「撤销」就能恢复。连续操作时，上一条提示收成小图标。点开「操作详情」能读到完整消息。
 
-[按功能阅读所有更新与修复](CHANGELOG.md)　·　[查看 v1.0.0 发布说明](https://github.com/yorunohako/OrbNest/releases/tag/v1.0.0#changes)
+<p align="center">
+  <img src="docs/images/island-preview.gif" width="640" alt="灵动岛操作演示，依次保存项目、移动步骤、移除步骤并撤销">
+</p>
 
-几何整理使用建模规则。1.0 未内置力场弛豫或构象搜索。普通单段 Opt 的检查点重启仍为实验功能，尚未经过真实 Gaussian 作业验证。
+现在可以拖动计算步骤并预览结构来源的变化。在模型上框选原子，下方会把选中的供氢位点排到前面。对照同一构型的分析结果时，还可以保持视角。
+
+[逐项查看更新与修复](CHANGELOG.md)　·　[阅读 v1.1.0 发布说明](https://github.com/yorunohako/OrbNest/releases/tag/v1.1.0)
+
+几何整理使用建模规则，未内置力场弛豫或构象搜索。普通单段 Opt 的检查点重启仍为实验功能，尚未经过真实 Gaussian 作业验证。
 
 <a name="verify"></a>
 
@@ -195,18 +201,18 @@ OrbNest 是一款在 Windows 本机运行的中文分子工作台。你可以画
 
 **Windows 10 / 11 x64**　需要 [Microsoft Edge WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)。三维视图优先用 WebGL 2，无法使用时可切换到软件渲染。
 
-[下载便携版 ZIP](https://github.com/yorunohako/OrbNest/releases/download/v1.0.0/OrbNest-1.0.0-win-x64-Portable.zip)　·　[下载 SHA-256 校验文件](https://github.com/yorunohako/OrbNest/releases/download/v1.0.0/OrbNest-1.0.0-win-x64-Portable.zip.sha256)　·　[阅读便携版说明](docs/portable.md)
+[下载便携版 ZIP](https://github.com/yorunohako/OrbNest/releases/download/v1.1.0/OrbNest-1.1.0-win-x64-Portable.zip)　·　[下载 SHA-256 校验文件](https://github.com/yorunohako/OrbNest/releases/download/v1.1.0/OrbNest-1.1.0-win-x64-Portable.zip.sha256)　·　[阅读便携版说明](docs/portable.md)
 
-ZIP 大小为 **4.19 MB**（4,393,661 字节，按 1 MB = 1,024 × 1,024 字节换算）。包中有程序、说明、文件清单和第三方声明。WebView2 与 Gaussian 16 由本机提供。
+ZIP 大小为 **3.95 MB**（4,143,906 字节，按 1 MB = 1,024 × 1,024 字节换算）。包中有程序、说明、文件清单和第三方声明。WebView2 与 Gaussian 16 由本机提供。
 
 在下载目录打开 PowerShell，运行以下命令。将输出和下面的 SHA-256 逐位核对，大小写不影响比较。
 
 ```powershell
-(Get-FileHash -Algorithm SHA256 -LiteralPath '.\OrbNest-1.0.0-win-x64-Portable.zip').Hash
+(Get-FileHash -Algorithm SHA256 -LiteralPath '.\OrbNest-1.1.0-win-x64-Portable.zip').Hash
 ```
 
 ```text
-af8808bd2dad64eff30d6c4ecd66f4b3e0cdef255ddaf96fe1fa67e1df0a573b
+fe5553b66b32b9ee33686a2096a2bd0b9f7bd48b5350f4755f316623066aec3a
 ```
 
 **分享时请转发原始 ZIP。** 运行后的 `Data-v1` 可能包含程序设置、最近项目和作业副本。关闭窗口后，正在执行的后台作业仍可能继续。移动程序目录前请先核对任务中心。

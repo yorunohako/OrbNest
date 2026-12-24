@@ -251,9 +251,10 @@ if (process.env.ORBNEST_BROWSER === '1') {
       window.drafts = []
       window.checks = 0
       window.changes = 0
-      function draw(project) {
+      function draw(project, restoredRecordId) {
         window.project = project
         renderResults(document.querySelector('#root'), project, {
+          restoredRecordId,
           openLogs: async opts => { window.openCount++; return opts?.folder ? files : window.toOpen || [] },
           onDraft: dirty => window.drafts.push(dirty),
           onChange: next => { window.changes++; draw(next) },
@@ -332,6 +333,74 @@ if (process.env.ORBNEST_BROWSER === '1') {
     assert.match(await page.getByRole('status').innerText(), /已移除/)
     assert.equal(await page.evaluate(() => window.changes), 1)
     assert.deepEqual(errors, [])
+  })
+
+  test('撤销移除只在原行短暂标明恢复，保留原选择和缺件提示，减少动效时仍可见', async t => {
+    const {page, button, errors} = await offlinePage(t)
+    const marker = page.getByText('已恢复',{exact:true})
+    const rows = page.locator('.r-list tbody tr')
+    for (const [width,height,reducedMotion] of [[1360,840,'no-preference'],[940,620,'reduce']]) {
+      await page.setViewportSize({width,height})
+      await page.emulateMedia({reducedMotion,forcedColors:width===940?'active':'none'})
+      const inputs = thermoExamples()
+      const name = width===940 ? '很长的中文合成氢原子日志'.repeat(5)+'.log' : 'hydrogen.log'
+      inputs[6].path = name
+      await page.evaluate(inputs => window.drawThermo(inputs),inputs)
+      await button('test/参照.log').click()
+      await page.evaluate(() => { window.beforeRemoval = window.project })
+      const remove = button('删除记录 · '+name)
+      await remove.click()
+      await button('删除记录').click()
+      await remove.waitFor({state:'detached'})
+      assert.equal(await marker.count(),0)
+      await page.evaluate(() => {
+        window.missing = 6
+        window.holdNext = true
+        window.draw(window.beforeRemoval,window.beforeRemoval.records[6].id)
+      })
+      assert.equal(await marker.count(),0)
+      await page.evaluate(() => window.resumeCheck())
+      await marker.waitFor()
+      assert.equal(await rows.count(),7)
+      assert.match(await rows.nth(6).innerText(),/已恢复/)
+      assert.match(await rows.nth(6).innerText(),/来源失效/)
+      assert.equal(await rows.first().getAttribute('aria-selected'),'true')
+      assert.ok(await marker.evaluate(badge => {
+        const rect = badge.getBoundingClientRect()
+        return document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2) === badge &&
+          badge.parentElement.querySelector('.r-name').getBoundingClientRect().right <= rect.left
+      }),'恢复标记应在滚动列表可见区域内且不遮挡文件名')
+      const controls = () => rows.nth(6).locator('button').evaluateAll(buttons => buttons.map(button => {
+        const {x,y} = button.getBoundingClientRect()
+        return [x,y]
+      }))
+      const marked = await controls()
+      await marker.waitFor({state:'detached'})
+      assert.deepEqual(await controls(),marked,'提示消失时不能挪动操作入口')
+      assert.equal(await rows.nth(6).locator('.r-name').innerText(),name)
+      await page.evaluate(() => window.draw(window.project))
+      await button(name).waitFor()
+      assert.equal(await marker.count(),0)
+    }
+    assert.deepEqual(await page.evaluate(() => [window.changes,window.drafts]),[2,[]])
+    assert.deepEqual(errors,[])
+  })
+
+  test('撤销核验迟到不能标记另一项目的同 ID 结果', async t => {
+    const {page,button,errors} = await offlinePage(t)
+    await page.evaluate(inputs => window.drawThermo(inputs),thermoExamples())
+    await button('site.log').waitFor()
+    await page.evaluate(() => {
+      const original = window.project
+      window.holdNext = true
+      window.draw(original,original.records[4].id)
+      window.draw({...original,name:'另一项目'})
+      window.resumeCheck()
+    })
+    await button('site.log').waitFor()
+    assert.equal(await page.getByText('已恢复',{exact:true}).count(),0)
+    assert.equal(await page.evaluate(() => window.changes),0)
+    assert.deepEqual(errors,[])
   })
 
   test('确认选用前重核全部原件，证据丢失或核验失败撤下对照，保留未提交的复核说明和证据选择', async t => {

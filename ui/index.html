@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OrbNest 1.0.0</title>
+<title>OrbNest 1.1.0</title>
 <link rel="icon" href="mark.svg">
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="chrome.css">
@@ -29,19 +29,22 @@
 <link rel="stylesheet" href="handles.css">
 <link rel="stylesheet" href="studio.css">
 <link rel="stylesheet" href="workbench.css">
+<link rel="stylesheet" href="step-order.css">
+<link rel="stylesheet" href="fine-slider.css">
+<link rel="stylesheet" href="island.css">
 </head>
 <body>
 <div id="shell" class="no-project">
 <aside>
-  <div id="titlebar" class="drag-area"><div id="traffic"><button data-window="close" title="关闭" aria-label="关闭"></button><button data-window="minimize" title="最小化" aria-label="最小化"></button><button data-window="toggle_fullscreen" title="全屏" aria-label="全屏"></button></div><img src="mark.svg" alt=""><strong title="OrbNest 1.0.0">OrbNest</strong></div>
+  <div id="titlebar" class="drag-area"><div id="traffic"><button data-window="close" title="关闭" aria-label="关闭"></button><button data-window="minimize" title="最小化" aria-label="最小化"></button><button data-window="toggle_fullscreen" title="全屏" aria-label="全屏"></button></div><img src="mark.svg" alt=""><strong title="OrbNest 1.1.0">OrbNest</strong></div>
   <div class="find"><i data-icon="search"></i><input type="search" id="search" placeholder="搜索功能" aria-label="搜索功能"><kbd>Ctrl K</kbd></div>
   <nav id="nav">
     <button data-page="projects" data-icon="folder">我的项目</button>
     <h5 id="projectSection">工作台</h5>
-    <button data-page="build" data-icon="molecule">分子构建</button>
-    <button data-page="work" data-icon="flow">计算任务</button>
+    <button data-page="build" data-icon="molecule" data-search="几何手柄 键长 键角 二面角">分子构建</button>
+    <button data-page="work" data-icon="flow" data-search="供氢位点 分支 拖拽 排序 步骤 温度 热化学 微调 滑杆">计算任务</button>
     <button data-page="results" data-icon="chart">结果分析</button>
-    <button data-page="research" data-icon="science" data-search="自旋 密度 电子 等值面 ESP HOMO LUMO IRC TS 过渡态 振动 虚频 路径 能量 能垒 相互作用 钙 配位 BSSE 结合能">科研分析</button>
+    <button data-page="research" data-icon="science" data-search="原始朝向 自旋 密度 电子 等值面 ESP HOMO LUMO IRC TS 过渡态 振动 虚频 路径 能量 能垒 相互作用 钙 配位 BSSE 结合能">科研分析</button>
     <h5>工作区</h5>
     <button data-page="jobs" data-icon="clock">任务中心</button>
     <span id="missingNav" hidden>没有匹配的功能</span>
@@ -52,7 +55,35 @@
 <div class="handle nav-h" data-width="nav" role="separator" aria-label="调整导航栏宽度" tabindex="0"></div>
 <header class="drag-area">
   <button id="name" data-icon="folder" title="项目名称与研究目标"></button><i data-icon="next"></i><span id="pageName"></span>
-  <span class="spacer"></span><small id="saveState"></small>
+  <span class="spacer"></span>
+  <div id="island">
+    <small id="saveState"></small>
+    <div id="islandActive" hidden>
+      <button id="islandBody" type="button" aria-controls="islandDetails" aria-expanded="false">
+        <svg viewBox="0 0 160 34" aria-hidden="true">
+          <defs id="islandDefs"></defs><g id="islandShell"></g><g id="islandIcon"></g>
+          <defs>
+            <clipPath id="islandTextWindow"><rect id="islandTextClip" height="34"/></clipPath>
+            <linearGradient id="islandTextFade" gradientUnits="userSpaceOnUse" y1="0" y2="0">
+              <stop stop-color="#fafafa" stop-opacity="0"/><stop offset=".05" stop-color="#fafafa"/>
+              <stop offset=".95" stop-color="#fafafa"/><stop offset="1" stop-color="#fafafa" stop-opacity="0"/>
+            </linearGradient>
+          </defs>
+          <g id="islandText">
+            <g clip-path="url(#islandTextWindow)"><text id="islandCaption"></text></g>
+            <text id="islandHeadMark" opacity="0">…</text>
+            <text id="islandTailMark" opacity="0">…</text>
+          </g>
+          <path id="islandStrike" fill="none" stroke="#ff8775" stroke-width="1.6" stroke-linecap="round"/>
+        </svg>
+      </button>
+      <button type="button" id="islandAction" hidden></button>
+    </div>
+    <section id="islandDetails" aria-label="操作详情" hidden>
+      <div class="island-head"><strong>操作详情</strong><button type="button" aria-label="关闭操作详情">×</button></div>
+      <div id="islandList"></div>
+    </section>
+  </div>
   <button id="open" data-icon="open" title="打开 .orbp 项目 (Ctrl+O)">打开</button>
   <button id="save" data-icon="save" title="保存项目 (Ctrl+S)">保存</button><button id="saveAs">另存为</button>
 </header>
@@ -105,7 +136,7 @@
     <div class="welcome-body">
       <div class="welcome-logo"><img src="mark.svg" alt=""></div>
       <h1>OrbNest</h1>
-      <p>分子构建与量子化学计算<span class="version-badge">1.0</span></p>
+      <p>分子构建与量子化学计算<span class="version-badge">1.1</span></p>
       <div class="welcome-actions">
         <button id="resume" hidden>
           <i data-icon="folder"></i><span><b></b><small></small></span><i data-icon="next"></i>
@@ -125,7 +156,7 @@
     </div>
   </div>
 </template>
-<dialog id="dialog"></dialog><div id="toast" role="status" hidden></div>
+<dialog id="dialog"></dialog><div id="toast" role="status" aria-atomic="true" hidden></div>
 <script type="module" src="./app.mjs"></script>
 </body>
 </html>

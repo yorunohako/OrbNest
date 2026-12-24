@@ -3,6 +3,7 @@ import { structureIssue } from './flow.mjs'
 import { validateMol } from './molecule.mjs'
 import { measureGeometry } from './builder-core.mjs'
 import { rigidScan } from './rigid-scan.mjs'
+import { fineSlider, scanBounds } from './fine-slider.mjs'
 
 const names = ['','原子位置','键长','键角','二面角']
 const codes = ['','X','B','A','D']
@@ -139,7 +140,7 @@ function coordinateForm(el,ctx,state,changed,rigid) {
           <input type="number" name="${prefix}atom-${k}" min="1" max="${ctx.mol.atoms.length}" step="1" value="${index.get(id) ?? ''}"></label>`).join('')}</div>
         ${scan ? `<div class="spec-grid">
           <label>步数<input name="${prefix}steps" type="number" min="1" step="1" value="${esc(row.steps)}"></label>
-          <label>步长（${unit(n)}）<input name="${prefix}increment" type="number" step="any" value="${esc(row.increment)}"></label>
+          <label>步长<input name="${prefix}increment" type="number" step="any" value="${esc(row.increment)}"></label>
         </div>` : ''}
         <p class="spec-hint" data-current></p>`
       el.querySelector('[data-coordinates]').append(group)
@@ -181,10 +182,18 @@ function coordinateForm(el,ctx,state,changed,rigid) {
           changed()
         }
       })
-      if (scan) for (const key of ['steps','increment']) field(key).oninput = e => {
-        row[key] = e.target.value === '' ? null : e.target.valueAsNumber
-        showValue()
-        changed()
+      if (scan) for (const key of ['steps','increment']) {
+        const input = field(key)
+        const label = key === 'steps' ? '步数' : '步长'
+        input.setAttribute('aria-label',label)
+        input.oninput = () => {
+          row[key] = input.value === '' ? null : input.valueAsNumber
+          showValue()
+          changed()
+        }
+        fineSlider(input,{
+          label, unit:key === 'steps' ? '步' : unit(n), bounds:value => scanBounds(key,n,value),
+        })
       }
       showValue()
     }

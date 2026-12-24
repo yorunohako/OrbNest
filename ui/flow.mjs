@@ -151,10 +151,10 @@ export function compatibleSource(step, source) {
   return source.id === step.originId ? matchesOrigin(step, source) : branchKey(source) === branchKey(step)
 }
 
-function inherit(steps) {
+function inherit(steps, keys) {
   const latest = new Map()
   return steps.map(step => {
-    const key = branchKey(step)
+    const key = keys?.get(step) ?? branchKey(step)
     const parentId = step.originId === null ? null : latest.get(key) ?? step.originId
     latest.set(key, step.id)
     if (step.locked || step.parentId === parentId) return step
@@ -162,8 +162,56 @@ function inherit(steps) {
   })
 }
 
+// 仅新增的父依赖边可能构成新环。沿父来源和原始母体回查这条边，
+// 避免把已有环、或只是依赖已有环的步骤，当成本次排序引发的冲突。
+function closesCycle(child, byId) {
+  if (child.parentId === child.originId) return false
+  const pending = new Set([child.parentId])
+  for (const id of pending) {
+    if (id === child.id) return true
+    const source = byId.get(id)
+    if (source) {
+      pending.add(source.parentId)
+      pending.add(source.originId)
+    }
+  }
+  return false
+}
+
+// 连续预览只计算一次原子身份。每个候选位置都从原顺序直接插入，
+// 跨行时不经过中间状态。确认中的编号与名称始终取自移动前的项目。
+export function prepareStepMove(project, id) {
+  const original = project.steps
+  const from = original.findIndex(step => step.id === id)
+  if (from < 0) throw new Error('步骤不存在')
+  const labels = new Map(original.map((step,i) => [step.id, (i+1) + ' · ' + step.name]))
+  const label = key => key === null ? '初始结构' : labels.get(key) ?? '来源缺失'
+  const keys = new Map(original.map(step => [step,branchKey(step)]))
+  return to => {
+    if (!Number.isInteger(to) || to < 0 || to >= original.length) throw new Error('移动位置无效')
+    if (from === to) return { next:project, changes:[], conflict:'' }
+    const order = [...original]
+    order.splice(from,1)
+    order.splice(to,0,original[from])
+    const steps = inherit(order,keys)
+    const byId = new Map(steps.map(step => [step.id,step]))
+    const changes = []
+    let conflict = ''
+    for (const step of original) {
+      const child = byId.get(step.id)
+      if (step.parentId === child.parentId) continue
+      const name = label(step.id), before = label(step.parentId), after = label(child.parentId)
+      changes.push({ name, before, after })
+      if (!conflict && closesCycle(child, byId)) {
+        conflict = '无法移动。「' + name + '」改为依赖「' + after + '」会形成循环依赖。请先调整固定来源。'
+      }
+    }
+    return { next:conflict ? null : { ...project, steps, activeId:id }, changes, conflict }
+  }
+}
+
 // 上一份项目可直接作为撤销快照，不复制或改写已导入的历史记录。
-export function editStep(project, { type, id, patch, direction }) {
+export function editStep(project, { type, id, patch, direction, to }) {
   const legacy = mustSaveAs(project.version)
   const steps = [...project.steps]
   const index = steps.findIndex(s => s.id === id)
@@ -204,12 +252,14 @@ export function editStep(project, { type, id, patch, direction }) {
       activeId = id === project.activeId ? (steps[index] ?? steps[index - 1]).id : project.activeId
       break
     case 'move': {
-      if (direction !== 1 && direction !== -1) throw new Error('移动方向无效')
-      const to = index + direction
-      if (to < 0 || to >= steps.length) return { ...project }
-      steps[index] = steps[to]
-      steps[to] = step
-      break
+      if (to === undefined) {
+        if (direction !== 1 && direction !== -1) throw new Error('移动方向无效')
+        to = index + direction
+        if (to < 0 || to >= steps.length) return project
+      }
+      const { next, conflict } = prepareStepMove(project,id)(to)
+      if (conflict) throw new Error(conflict)
+      return validateProject(next)
     }
     case 'update':
       steps[index] = patchStep(step, patch)
@@ -300,6 +350,42 @@ export function projectStepIssues(steps) {
     }
   }
   return reviewSteps(byId, issues)
+}
+
+// 同一草稿即使同时失去母体和来源，也只列一次。编号一律取自移除前。
+export function stepRemovalChanges(before, next, id) {
+  const prior = new Map(before.steps.map((step,i) => [step.id,{step,name:(i+1)+' · '+step.name}]))
+  const label = key => key === null ? '初始结构' : prior.get(key)?.name ?? '来源缺失'
+  const changes = []
+  const lost = new Set([id])
+  const check = next.steps.some(s => s.originId === id || s.parentId === id || s.parentId !== prior.get(s.id).step.parentId)
+  // 仅在结构关系有变化时复用提交预检，识别间接受阻的后续步骤。
+  const issues = check ? projectStepIssues(next.steps) : new Map()
+  const previous = issues.size ? projectStepIssues(before.steps) : new Map()
+  for (const step of next.steps) {
+    const {step:old,name} = prior.get(step.id)
+    const reasons = []
+    if (step.originId === id) reasons.push('原始母体缺失')
+    if (step.parentId === id) reasons.push(step.locked ? '固定来源失效' : '结构来源缺失')
+    if (step.parentId !== old.parentId) {
+      reasons.push('自动继承来源「'+label(old.parentId)+'」 → 「'+label(step.parentId)+'」')
+    }
+    if (step.originId === id || step.parentId === id) {
+      lost.add(step.id)
+      reasons.push('暂不能提交')
+    } else if (issues.has(step.id) && issues.get(step.id) !== previous.get(step.id)) {
+      lost.add(step.id)
+      reasons.push(issues.get(step.id)+'，暂不能提交')
+    }
+    if (!step.parentId && step.recovery?.afterId === id) reasons.push('重做草稿的执行顺序需重新核对')
+    if (!step.parentId && step.recovery?.seedId === id) reasons.push('重做草稿的检查点来源需重新核对')
+    if (reasons.length) changes.push({name,detail:reasons.join('，')})
+  }
+  for (const record of next.records) {
+    if (lost.has(record.stepId)) changes.push({name:'结果 · '+record.label,
+      detail:'关联步骤「'+label(record.stepId)+'」'+(record.stepId === id ? '已移除' : '失效')+'，请重新核对来源'})
+  }
+  return changes
 }
 
 export function checkProject(project) {

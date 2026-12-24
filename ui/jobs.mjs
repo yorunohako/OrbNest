@@ -3,6 +3,8 @@ import { projectStepIssues } from './flow.mjs'
 import { parseGjf } from './gjf.mjs'
 import { icon } from './icons.mjs'
 import { requested, describe, available, planResources } from './resources.mjs'
+import { island } from './island.mjs'
+import { createJobFeedback } from './job-feedback.mjs'
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c =>
   ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c])
@@ -388,6 +390,11 @@ const legacyNotice = root => '发现旧版任务目录，已保留原文件。�
 export function bindJobs({ getProject, getPath, api, notify, showJobs, onLog, onDraft, onRecover, onBranch, draftFromSource, onEnvironment }) {
   const native = api && api.native !== false && typeof window.__TAURI__?.core?.invoke === 'function'
   let center = null
+  const feedback = createJobFeedback(island, id => {
+    if (document.querySelector('dialog[open]')) return
+    if (!center) showJobs()
+    center?.locate(id)
+  }, getProject)
 
   async function settings() {
     const dialog = popup('Gaussian 16 设置', '<div data-config></div>',
@@ -423,7 +430,10 @@ export function bindJobs({ getProject, getPath, api, notify, showJobs, onLog, on
     const content = $('.jobs-content')
     let env, history = []
     if (native) {
-      try { [env, history] = await Promise.all([api.status(), api.list()]) }
+      try {
+        [env, history] = await Promise.all([api.status(), api.list()])
+        if (dialog.open) feedback.observe(history)
+      }
       catch (error) { alert.textContent = message(error) }
     }
     if (!dialog.open) return
@@ -537,8 +547,7 @@ export function bindJobs({ getProject, getPath, api, notify, showJobs, onLog, on
       const close = $('[data-close]')
       submit.disabled = back.disabled = close.disabled = true
       dialog.oncancel = event => event.preventDefault()
-      let jobs
-      try { jobs = await api.submit(plan.batch, env.exe) }
+      try { await feedback.submit(plan.batch, () => api.submit(plan.batch, env.exe)) }
       catch (error) {
         alert.textContent = message(error)
         submit.disabled = back.disabled = close.disabled = false
@@ -546,7 +555,6 @@ export function bindJobs({ getProject, getPath, api, notify, showJobs, onLog, on
         return
       }
       dialog.close()
-      notify('已提交 ' + jobs.length + ' 项到本机队列。')
       showJobs()
     }
   }
@@ -563,13 +571,13 @@ export function bindJobs({ getProject, getPath, api, notify, showJobs, onLog, on
       el.innerHTML = '<div class="shelf"><h1>任务中心</h1><p class="block">' + preview + '</p></div>'
       return
     }
-    center = mountCenter(el, { api, notify, settings, onLog, onDraft, onRecover, getProject, onBranch, draftFromSource })
+    center = mountCenter(el, { api, feedback, notify, settings, onLog, onDraft, onRecover, getProject, onBranch, draftFromSource })
     return center.refresh()
   }
   return { check, show, hide, settings }
 }
 
-function mountCenter(el, { api, notify, settings, onLog, onDraft, onRecover, getProject, onBranch, draftFromSource }) {
+function mountCenter(el, { api, feedback, notify, settings, onLog, onDraft, onRecover, getProject, onBranch, draftFromSource }) {
   const root = document.createElement('div')
   root.className = 'jobs-center'
   root.innerHTML = '<div class="row"><h1>任务中心</h1><span class="spacer"></span>' +
@@ -605,7 +613,7 @@ function mountCenter(el, { api, notify, settings, onLog, onDraft, onRecover, get
   const picked = new Set()
   const multi = $('[data-multi]'), all = $('[data-select-all]'), remove = $('[data-remove]')
   let choices = new Set(), choosing = false, stale = false
-  let jobs = [], current, timer, stopped = false, loading, busy = false, directory, removeDialog
+  let jobs = [], current, timer, stopped = false, loading, busy = false, directory, removeDialog, requestedId
   const jobDirectory = id => directory ? directory.replace(/[\\/]+$/, '') + '\\' + id : ''
 
   function deletionHint() {
@@ -676,6 +684,9 @@ function mountCenter(el, { api, notify, settings, onLog, onDraft, onRecover, get
       if (picked.size !== choices.size) all.click()
     }
   }
+  function canCancel(job) {
+    return !!job && active(job) && !job.cancelRequested && !feedback.cancelling(job.id)
+  }
   function select(job) {
     const changed = current?.id !== job.id
     if (changed) {
@@ -711,7 +722,7 @@ function mountCenter(el, { api, notify, settings, onLog, onDraft, onRecover, get
     if ($('dl').innerHTML !== details) $('dl').innerHTML = details
     const pending = active(job)
     $('[data-cancel]').hidden = !pending
-    $('[data-cancel]').disabled = !!job.cancelRequested
+    $('[data-cancel]').disabled = !canCancel(job)
     updateRemoval()
     $('[data-log]').disabled = $('[data-input]').disabled = ['queued', 'blocked'].includes(job.status)
     $('.jobs-attach').hidden = pending
@@ -732,6 +743,22 @@ function mountCenter(el, { api, notify, settings, onLog, onDraft, onRecover, get
       restart ? '常规 Opt 可申请核验并使用检查点副本重启。尚未实算验证。' :
       '仅支持有可核验检查点的单段常规 Opt 重启。请用原始输入' +
         (canRecover ? '或日志末态' : '') + '新建草稿，重新计算。')
+  }
+
+  // 从反馈查看时只定位原作业，不切换项目、不勾选删除项，也不读取结果。
+  function locate(id, refreshed = false) {
+    requestedId = null
+    if (!id) return $('[data-reload]').focus()
+    const found = jobs.find(row => row.id === id)
+    if (!found) {
+      if (loading && !refreshed) requestedId = id
+      else $('[role=alert]').textContent = '当前列表中没有该任务记录，请刷新核对。'
+      return
+    }
+    select(found)
+    const row = rows.get(id)
+    row.scrollIntoView({block:'nearest'})
+    row.focus({preventScroll:true})
   }
 
   function render(next) {
@@ -810,9 +837,12 @@ function mountCenter(el, { api, notify, settings, onLog, onDraft, onRecover, get
       }
       stale = false
       render(next)
+      feedback.observe(next)
+      if (requestedId) locate(requestedId,true)
       if (jobs.some(active)) timer = setTimeout(refresh, 2000)
     } catch (error) {
       if (stopped || loading !== request) return
+      requestedId = null
       $('[data-count]').textContent = '队列状态未更新，请刷新重试。'
       $('[role=alert]').textContent = message(error)
       stale = true
@@ -922,7 +952,8 @@ function mountCenter(el, { api, notify, settings, onLog, onDraft, onRecover, get
         submit.disabled = close.disabled = reviewed.disabled = true
         dialog.oncancel = event => event.preventDefault()
         try {
-          await api.submit([currentDraft(data)],env.exe)
+          const batch = [currentDraft(data)]
+          await feedback.submit(batch, () => api.submit(batch,env.exe))
         } catch (err) {
           close.disabled = false
           dialog.oncancel = null
@@ -930,7 +961,7 @@ function mountCenter(el, { api, notify, settings, onLog, onDraft, onRecover, get
           return
         }
         dialog.close()
-        notify('已提交 1 项 Opt 重启，原作业与受阻下游保持不变。')
+        loading = null
         await refresh()
       }
     } catch (err) {
@@ -939,15 +970,32 @@ function mountCenter(el, { api, notify, settings, onLog, onDraft, onRecover, get
     }
   })
   action('cancel', job => {
+    if (!canCancel(job)) return
     const dialog = popup('取消这项任务？', '<p>' + escape(job.project) + ' · ' + escape(job.name) +
         '</p><p>任务编号 · ' + escape(job.id) +
       '</p><p>任务将停止，依赖它的步骤会暂停。已生成的文件可能不完整。</p>',
       '<button data-close>保留任务</button><button class="primary" data-stop>确认取消</button>')
     const stop = dialog.querySelector('[data-stop]')
+    const close = dialog.querySelector('[data-close]')
+    const alert = dialog.querySelector('[role=alert]')
     stop.onclick = async () => {
-      stop.disabled = true
-      try { await api.cancel(job.id); dialog.close(); await refresh() }
-      catch (error) { dialog.querySelector('[role=alert]').textContent = message(error); stop.disabled = false }
+      if (stop.disabled || !dialog.open || stopped) return
+      alert.textContent = ''
+      stop.disabled = close.disabled = $('[data-cancel]').disabled = true
+      dialog.oncancel = event => event.preventDefault()
+      try {
+        await feedback.cancel(job, () => api.cancel(job.id))
+      } catch (error) {
+        alert.textContent = message(error)
+        close.disabled = false
+        dialog.oncancel = null
+        stop.disabled = !canCancel(jobs.find(row => row.id === job.id))
+        $('[data-cancel]').disabled = !canCancel(current)
+        return
+      }
+      dialog.close()
+      loading = null
+      await refresh()
     }
   })
   action('remove', job => {
@@ -1014,8 +1062,8 @@ function mountCenter(el, { api, notify, settings, onLog, onDraft, onRecover, get
       files.disabled = submit.disabled = close.disabled = true
       dialog.oncancel = event => event.preventDefault()
       try {
-        if (batch) await api.removeMany(ids,deleteFiles)
-        else await api.remove(ids[0],deleteFiles)
+        await feedback.erase(targets,deleteFiles, () =>
+          batch ? api.removeMany(ids,deleteFiles) : api.remove(ids[0],deleteFiles))
       } catch (err) {
         if (stopped) return
         if (batch) {
@@ -1045,9 +1093,8 @@ function mountCenter(el, { api, notify, settings, onLog, onDraft, onRecover, get
       render(jobs.filter(row => !removed.has(row.id)))
       const focus = rows.get(current?.id) || $('[data-reload]')
       focus.focus({preventScroll:true})
-      notify('已删除 ' + count + ' 条任务记录，' + (deleteFiles ? '原作业目录如存在，已移至回收站。' : '项目和计算文件已保留。'))
       await refresh()
     }
   })
-  return { root, refresh, stop() { stopped = true; clearTimeout(timer); removeDialog?.close() } }
+  return { root, refresh, locate, stop() { stopped = true; clearTimeout(timer); removeDialog?.close() } }
 }

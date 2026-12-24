@@ -78,8 +78,9 @@ async function test(browser) {
     })
   }
   const snap = async name => {
-    await $('#toast').waitFor({state:'hidden'})
     await page.mouse.move(2,2)
+    // The first selection hint scrolls through all modifiers before closing.
+    await $('#islandActive').waitFor({state:'hidden',timeout:12000})
     await page.screenshot({ path:path.join(qa,'v2-model-' + name + '.png') })
   }
   const scene = async label => {

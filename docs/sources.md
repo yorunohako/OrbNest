@@ -10,6 +10,8 @@ OrbNest 的[应用标志](../ui/mark.svg)和[界面图标](../ui/icons.mjs)由�
 
 [三种振动示意](images/water-modes.gif)以同一份水分子坐标为起点，按键角变化、同向伸缩和反向伸缩绘制。绘制时固定质心，减小整体转动。振幅与播放周期为便于观察而设，未使用计算得到的频率或位移向量。可对照 [MIT 的振动模式讲义](https://symm4ml.mit.edu/symm4ml_s26/notes/vibrational-modes)和[布法罗大学的水分子振动说明](https://www.eng.buffalo.edu/~ajs42/pchem/water/water.html)。
 
+[灵动岛演示](images/island-preview.gif)由 OrbNest 1.1.0 的实际界面组件渲染，使用模拟的保存和编辑操作，背景为演示绘制。
+
 教程截图取自 OrbNest 1.0.0 的实际前端，使用本地离线演示环境。文件选择、任务队列和输入输出由演示接口提供。带有「演示记录 · 非实算」的图使用合成数据，仅供辨认控件和核验顺序。蓝框与数字为教程标注。
 
 ## 结构预设

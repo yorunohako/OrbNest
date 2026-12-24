@@ -153,6 +153,15 @@ function resultList(rows, select, remove) {
   return tag('div', 'r-list', tag('table', '', tag('thead', '', header), body))
 }
 
+function markRestored(list, id) {
+  const row = Array.from(list.querySelectorAll('tbody tr')).find(tr => tr.dataset.id === id)
+  if (!row) return
+  const badge = tag('span', 'r-restored', '已恢复')
+  row.cells[0].prepend(badge)
+  row.scrollIntoView({block:'nearest', inline:'nearest'})
+  setTimeout(() => badge.remove(), 1400)
+}
+
 function excerpts(evidence) {
   const result = document.createDocumentFragment()
   for (const [key, { line, text }] of Object.entries(evidence).sort((a,b) => a[1].line - b[1].line)) {
@@ -166,15 +175,20 @@ function excerpts(evidence) {
 }
 
 function confirmAction(page, dialog, label, className) {
-  const cancel = button('取消', () => dialog.close())
-  cancel.autofocus = true
-  dialog.append(tag('div', 'dialog-foot', cancel, button(label, () => dialog.close('ok'), className)))
-  page.append(dialog)
   return new Promise(resolve => {
-    dialog.onclose = () => {
+    // The native close event may arrive a frame later. Settle the actual
+    // choice in the click turn so an immediate navigation sees the edit.
+    const finish = confirmed => {
+      dialog.onclose = null
+      if (dialog.open) dialog.close()
       dialog.remove()
-      resolve(dialog.returnValue === 'ok')
+      resolve(confirmed)
     }
+    const cancel = button('取消', () => finish(false))
+    cancel.autofocus = true
+    dialog.append(tag('div', 'dialog-foot', cancel, button(label, () => finish(true), className)))
+    page.append(dialog)
+    dialog.onclose = () => finish(false)
     dialog.showModal()
   })
 }
@@ -334,8 +348,8 @@ function reviewPanel(row, records, steps, issues, commit, setDraft, draft) {
   return {panel, values}
 }
 
-export function renderResults(el, project, { onChange, openLogs, exportText, checkSources, onDraft, onGeometry, onResearch,
-  camera, onCamera, cameraStepId }) {
+export function renderResults(el, project, { onChange, openLogs, exportText, checkSources, onDraft, onGeometry, onResearch, island,
+  camera, onCamera, cameraStepId, restoredRecordId }) {
   const { steps } = project
   const issues = projectStepIssues(steps)
   let records = project.records
@@ -364,7 +378,7 @@ export function renderResults(el, project, { onChange, openLogs, exportText, che
     // 确认操作已核对整批原件，只在本次同步重绘中复用。撤销或重新进入时必须再核对。
     const nextView = {...view,id,siteId,transition}
     viewByProject.set(changed,nextView)
-    try { onChange(changed) }
+    try { return onChange(changed)!==false }
     finally { delete nextView.transition }
   }
   async function run(task, committing = false) {
@@ -419,9 +433,11 @@ export function renderResults(el, project, { onChange, openLogs, exportText, che
   })
   const load = folder => run(async () => {
     const files = folder ? await openLogs({ folder: true }) : await openLogs()
-    if (!files?.length) return
+    if (!files?.length || !el.contains(page)) return
     const next = await importLogs(records, files)
-    update(next, next.find(r => r.source === files[0].path && r.available)?.id)
+    const added = next.length-records.length
+    if (update(next, next.find(r => r.source === files[0].path && r.available)?.id) && added)
+      island?.push({kind:'import',state:'success',text:'已导入日志',detail:'项目新增 '+added+' 条记录。',key:'import:results'})
   })
   const download = button('导出 CSV', () => run(async () => {
     const checked = await verified()
@@ -467,6 +483,9 @@ export function renderResults(el, project, { onChange, openLogs, exportText, che
   else {
     const ready = run(verified)
     if (view.transition === 'removed') ready.then(afterRemoval)
+    if (restoredRecordId) ready.then(() => {
+      if (el.contains(page) && list) markRestored(list, restoredRecordId)
+    })
   }
 
   function draw(checked) {

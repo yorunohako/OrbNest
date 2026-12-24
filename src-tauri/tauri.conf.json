@@ -1,13 +1,13 @@
 {
   "productName": "OrbNest",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "identifier": "app.orbnest.desktop.v1",
   "build": { "frontendDist": "../ui" },
   "app": {
     "withGlobalTauri": true,
     "windows": [{
       "label": "main",
-      "title": "OrbNest 1.0.0",
+      "title": "OrbNest 1.1.0",
       "create": false,
       "center": true,
       "width": 1360,

@@ -57,28 +57,61 @@ function manualReview({mol,settings}) {
 
 // 只报明显碰撞。常见元素使用共价半径之和的 60%，未知半径沿用画笔的 0.5 Å 界线。
 // 不将距离推断的近邻（尤其是配位接触）直接判为重叠。
-function* overlaps(atoms) {
-  // 格宽覆盖最大的判定距离。按原子表顺序只与前面相邻格内的原子比较一次。
+const separation = (a,b) => Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z)
+function overlapGrid() {
+  // 格宽覆盖最大的判定距离。
   const reach = 1.2 * Math.max(...Object.values(radius))
   const cells = new Map()
   const adjacent = k => Number.isSafeInteger(k) ? [k-1,k,k+1] : [k]
-  for (const b of atoms) {
-    const x = Math.floor(b.x/reach), y = Math.floor(b.y/reach), z = Math.floor(b.z/reach)
+  const cell = a => [Math.floor(a.x/reach),Math.floor(a.y/reach),Math.floor(a.z/reach)]
+  function insert(a) {
+    const key = cell(a).join(',')
+    if (!cells.has(key)) cells.set(key,[])
+    cells.get(key).push(a)
+  }
+  function* near(b) {
+    const [x,y,z] = cell(b)
     const row = adjacent(y), column = adjacent(z)
     for (const i of adjacent(x)) for (const j of row) for (const k of column) {
       const nearby = cells.get(i + ',' + j + ',' + k)
       if (!nearby) continue
       for (const a of nearby) {
         const limit = Math.max(.5,.6 * (radius[a.element] + radius[b.element] || 0))
-        const distance = Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z)
-        if (distance < limit)
-          yield error('原子疑似重叠，间距仅 ' + distance.toFixed(3) + ' Å。请核对坐标。',[a.id,b.id])
+        const distance = separation(a,b)
+        if (distance < limit) yield {a,b,distance,limit}
       }
     }
-    const key = x + ',' + y + ',' + z
-    if (!cells.has(key)) cells.set(key,[])
-    cells.get(key).push(b)
   }
+  return {insert,near}
+}
+
+function* overlaps(atoms) {
+  const grid = overlapGrid()
+  for (const b of atoms) {
+    for (const {a,distance} of grid.near(b))
+      yield error('原子疑似重叠，间距仅 ' + distance.toFixed(3) + ' Å。请核对坐标。',[a.id,b.id])
+    grid.insert(b)
+  }
+}
+
+// 手柄只平移单原子或刚性移动整条支链。只检查移动组与静止组之间的新接触，
+// 按下时已有的近邻即使曾分开再靠近，也不算本次新增。
+export function dragOverlaps(before,after,moving) {
+  const ids = new Set(moving), grid = overlapGrid(), initial = new Map()
+  for (const atom of before.atoms) {
+    if (ids.has(atom.id)) initial.set(atom.id,atom)
+    else grid.insert(atom)
+  }
+  const pairs = []
+  for (const b of after.atoms) {
+    if (!ids.has(b.id)) continue
+    for (const {a,distance,limit} of grid.near(b)) {
+      if (separation(a,initial.get(b.id)) < limit) continue
+      pairs.push({ids:[a.id,b.id],distance})
+      if (pairs.length >= 100) return pairs
+    }
+  }
+  return pairs
 }
 
 function* valenceIssues(mol,showVacancies) {

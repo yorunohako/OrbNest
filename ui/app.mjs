@@ -13,7 +13,7 @@ import { electronicState, preset, catalog } from './catalog.mjs'
 import {openVisual} from './visual.mjs'
 import { bindJobs } from './jobs.mjs'
 import * as desktop from './desktop.mjs'
-import { createProject, editStep, addBranches, validateProject, defaults, compatibleSource, displayStepName } from './flow.mjs'
+import { createProject, editStep, addBranches, validateProject, defaults, compatibleSource, displayStepName, stepRemovalChanges } from './flow.mjs'
 import { readSdf, readXyz, writeSdf, writeXyz, findSites, findHydrogenSites } from './molecule.mjs'
 import { parseGjf, spinIssue } from './gjf.mjs'
 import { validateRecord, readResult } from './results.mjs'
@@ -23,7 +23,9 @@ import { renderResults, checkSteps, importLogs } from './results-view.mjs'
 import * as panels from './panels.mjs'
 import { mountBasic } from './basic-view.mjs'
 import { icons, icon } from './icons.mjs'
-import { bindChrome, resetWidths, animatePage } from './chrome.mjs'
+import { bindChrome, resetWidths, animatePage, widthPreferences } from './chrome.mjs'
+import { bindStepOrder, reorderButtons } from './step-order.mjs'
+import { island } from './island.mjs'
 
 const $ = s => document.querySelector(s)
 const all = s => [...document.querySelectorAll(s)]
@@ -37,25 +39,33 @@ const getLocks = () => stepLocks(project)
 const query = new URLSearchParams(location.search)
 const workbenchTest = !window.__TAURI__ && ['127.0.0.1','localhost'].includes(location.hostname) && query.has('workbenchTest')
 let path = null, page = 'projects', activeProject = false
-let view, tool = 'navigate', element = 'C', toastTimer
+let view, tool = 'navigate', element = 'C', machineCapacity, revision=0, stepOrder
 let selection, builder, periodic, jobs, siteFilter = ''
 let engineState = desktop.jobApi.native ? '本机 G16' : '仅预览'
 let reviewing = false, switching = false
 const back = [], forward = []
 const research = createResearch()
 let researchRecord
-const chosen = new Set()
 const stepById = id => project.steps.find(s => s.id === id)
 const step = () => stepById(project.activeId)
 const originMol = s => stepById(s.originId)?.mol
 const different = () => !saved || project.studio !== saved.studio || project.steps !== saved.steps || project.records !== saved.records ||
   project.name !== saved.name || project.goal !== saved.goal
 function notify(text) {
-  const toast = $('#toast')
-  toast.textContent = String(text)
-  toast.hidden = false
-  clearTimeout(toastTimer)
-  toastTimer = setTimeout(() => toast.hidden = true, 4600)
+  const message=String(text)
+  const openDialog=document.querySelector('dialog[open]')
+  if(openDialog) {
+    let local=openDialog.querySelector('.modal-notice')
+    if(!local) {
+      local=document.createElement('p')
+      local.className='modal-notice'
+      local.setAttribute('role','status')
+      openDialog.append(local)
+    }
+    local.textContent=message
+    return
+  }
+  island.push({kind:'notice',text:message,detail:message,key:'notice:'+message})
 }
 const guarded = action => async e => {
   try { return await action(e) } catch (error) { notify(error.message || error) }
@@ -75,12 +85,16 @@ function status() {
   $('#projectSection').textContent = activeProject ? '当前项目' : '工作台'
   $('#name').innerHTML = icon('folder') + '<span>' + esc(project.name) + '</span>'
   $('#name').title = (path || project.name) + ' · 编辑项目名称与研究目标'
-  $('#saveState').textContent = panels.hasPending($('#panel')) ? '参数未写入' : reviewing ? '复核编辑中' : path && !different() ? '已保存' : '未保存'
+  const dirty = panels.hasPending($('#panel')) ? '参数未写入' : reviewing ? '复核编辑中' : path && !different() ? '' : '未保存'
+  $('#saveState').textContent = dirty || '已保存'
+  $('#name').toggleAttribute('data-modified',!!dirty)
+  island.refresh()
   $('#undo').disabled = !back.length
   $('#redo').disabled = !forward.length
   $('#footState span').textContent = step().rawConflict ? '输入待核对' : engineState
 }
 function remember(next) {
+  revision++
   back.push(project)
   if (back.length > 40) back.shift()
   forward.length = 0
@@ -88,11 +102,9 @@ function remember(next) {
   status()
 }
 function resetSelection() {
-  chosen.clear()
   selection?.clear()
   siteFilter = ''
   view?.highlight([])
-  $('#toast').hidden = true
 }
 function apply(next) {
   remember(next)
@@ -100,11 +112,56 @@ function apply(next) {
   render()
 }
 function travel(from,to) {
-  if (!from.length) return
+  if (!from.length || saving || switching || document.querySelector('dialog[open]') || !checkDraft()) return
+  const undo=from===back
+  const before=project
   to.push(project)
   project = from.pop()
+  revision++
   resetSelection()
-  render()
+  const prior=undo?project:before, next=undo?before:project
+  const priorItems=prior.steps.length>next.steps.length?prior.steps:prior.records
+  const afterItems=priorItems===prior.steps?next.steps:next.records
+  const item=priorItems.length>afterItems.length && priorItems.find(row=>!afterItems.some(other=>other.id===row.id))
+  render(undo && priorItems===prior.records ? item?.id : undefined)
+  if(item) {
+    removalNotice(undo?'undo':'redo',item.name || item.source || '项目内容',
+      !undo && priorItems===prior.steps ? stepRemovalChanges(prior,next,item.id) : [])
+  } else {
+    const reordered=before.steps.length===project.steps.length &&
+      before.steps.some((s,i)=>project.steps[i].id!==s.id)
+    island.push({kind:'notice',key:'history',text:undo?'已撤销':'已重做',
+      detail:(undo?'已撤销':'已重做')+(reordered?'步骤移动':'项目修改')})
+  }
+}
+function removalNotice(kind,name,changes=[]) {
+  const stamp=revision, restoring=kind==='undo'
+  const valid=()=>stamp===revision && !!(restoring?forward:back).length
+  const text=restoring?'已恢复':changes.length?'已移除，影响'+changes.length+'项':'已移除'
+  const detail=changes.length?'\n关联变更 '+changes.length+' 项（移除前编号）\n'+
+    changes.map(row=>row.name+' · '+row.detail).join('\n'):''
+  island.push({kind,key:'history',state:'success',text,
+    detail:'「'+name+'」'+(restoring?'已恢复。':'已从项目移除，原始文件保留。')+detail,
+    action:restoring?'重做':'撤销',valid,
+    run:()=>{if(valid()) restoring?travel(forward,back):travel(back,forward)}})
+}
+async function removeStep(id) {
+  if (saving || switching || dialog.open || !checkDraft()) return
+  const before = project
+  const next = editStep(before,{type:'remove',id})
+  const removed = stepById(id)
+  const changes = stepRemovalChanges(before,next,id)
+  if (changes.length) {
+    const content = '<p>移除「'+esc(removed.name)+'」会影响以下 '+changes.length+' 项。步骤编号以移除前为准。</p>' +
+      '<div class="step-changes">'+changes.map(row =>
+        '<div><b>'+esc(row.name)+'</b><p>'+esc(row.detail)+'</p></div>').join('')+'</div>' +
+      '<p>其余草稿的原始坐标、已提交的任务和计算文件都会保留。检查点来源请另行核对。</p>'
+    if (await modal('确认移除步骤',content,buttons('确认移除','confirmRemoveStep')) !== 'ok') return
+    if (before !== project) throw new Error('步骤已变化，请重新移除。')
+    if (saving || switching || !checkDraft()) return
+  }
+  apply(next)
+  removalNotice('minus',removed.name,changes)
 }
 function edit(type, options = {}) {
   const next = editStep(project,{type,id:project.activeId,...options})
@@ -115,14 +172,17 @@ function edit(type, options = {}) {
       (stepById(prior.parentId)?.name || '无') + ' → ' + (stepById(s.parentId)?.name || '无'))
   }
   apply(next)
-  if (changed.length) notify('来源变更 · ' + changed.join('，'))
-  else if (type === 'remove') notify('已移除步骤，可撤销。原始文件保留。')
+  const summary=changed.length?'来源变更 · '+changed.join('，'):''
+  if(summary && type!=='add' && type!=='copy') notify(summary)
 }
 function choose(id, focusSite) {
   if (!stepById(id)) return notify('母体已移除，可尝试撤销')
   project = {...project,activeId:id}
   resetSelection()
-  if (focusSite) { chosen.add(focusSite.h); siteFilter = step().mol.atoms.find(a => a.id === focusSite.o)?.element || '' }
+  if (focusSite && step().mol.atoms.some(a=>a.id===focusSite.h)) {
+    selection.set([focusSite.h])
+    siteFilter = step().mol.atoms.find(a => a.id === focusSite.o)?.element || ''
+  }
   render()
 }
 function patchPanel(patch) {
@@ -265,7 +325,7 @@ function changeMol(mol) {
   try { updateGeometry(mol) }
   catch (error) { view.setMolecule(step().mol); notify(error.message) }
 }
-function setTool(name) {
+function setTool(name, revealSites = false) {
   if (name === 'handles' && page !== 'build') navigate('build')
   if (['handles','draw'].includes(name) && readOnlyGeometry()) {
     if (page !== 'build') navigate('build')
@@ -281,23 +341,11 @@ function setTool(name) {
   }
   $('#erase').hidden = name !== 'select'
   $('#engine').hidden = name === 'measure'
-  drawSites()
-}
-function onSelection(ids,info) {
-  // A single deliberate pick on the work page can select a hydrogen site.
-  // Multi-selection and the build page only affect the editor's atom set.
-  if (page === 'work' && !step().site && info.kind === 'click' && ids.length &&
-      (info.bond ? ids.length === 2 : ids.length === 1)) {
-    const hit = visibleSites(step().mol).sites.filter(s => info.bond
-      ? ids.includes(s.o) && ids.includes(s.h)
-      : s.o === info.id || s.h === info.id)
-    if (hit.length === 1) return toggleSite(hit[0].h)
-  }
-  drawSites()
+  drawSites(revealSites)
 }
 function selectAtoms(ids) {
   selection.set(ids)
-  setTool('select')
+  setTool('select',true)
 }
 function pickElement(symbol) {
   try {
@@ -321,28 +369,31 @@ async function exportStructure(ext) {
   }
   const title = s.name.replace(/[\x00-\x1f\\/:*?"<>|]/g,'_').slice(0,70)
   const data = ext === 'xyz' ? writeXyz(s.mol,title) : writeSdf(s.mol,title,ext)
-  if (await desktop.saveText((title || 'structure')+'.'+ext,data)) notify('结构已导出 · ' + ext.toUpperCase())
+  await desktop.saveText((title || 'structure')+'.'+ext,data)
 }
-function visibleSites(mol) {
+function visibleSites(mol, ids, reveal) {
   const pairs = findHydrogenSites(mol)
   const elements = new Map(mol.atoms.map(a => [a.id,a.element]))
   const kinds = [...new Set(pairs.map(site => elements.get(site.o)))]
   const common = ['O','N','S','Se'].filter(k => kinds.includes(k))
-  const current = siteFilter === '*' ? '*' : kinds.includes(siteFilter) ? siteFilter :
+  // An explicit H (or X–H bond) narrows only its own group. Picking X alone
+  // includes every eligible attached H. No selection ever commits a branch.
+  const picked = new Set(ids)
+  const explicit = new Set(pairs.filter(s=>picked.has(s.h)).map(s=>s.o))
+  const chosen = new Set(pairs.filter(s=>picked.has(s.h) || (picked.has(s.o) && !explicit.has(s.o))).map(s=>s.h))
+  let current = siteFilter === '*' ? '*' : kinds.includes(siteFilter) ? siteFilter :
     common.length > 1 ? 'polar' : common[0] || kinds[0]
-  const sites = pairs.filter(s => current === '*' || (current === 'polar' ?
-    common.includes(elements.get(s.o)) : elements.get(s.o) === current))
-  return {current,sites,kinds,common}
+  const visible = kind=>current==='*' || (current==='polar' ? common.includes(kind) : kind===current)
+  if (reveal && chosen.size) {
+    const matches = new Set(pairs.filter(p=>chosen.has(p.h)).map(p=>elements.get(p.o)))
+    if (![...matches].every(visible)) current = siteFilter = matches.size===1 ? [...matches][0] : '*'
+  }
+  return {current,sites:pairs.filter(s=>visible(elements.get(s.o))),kinds,common,chosen}
 }
 const labelCache = new WeakMap()
 function atomLabel(id,mol) {
   if (!labelCache.has(mol)) labelCache.set(mol,atomLabels(mol))
   return labelCache.get(mol).get(id) || id
-}
-function toggleSite(h) {
-  if (chosen.has(h)) chosen.delete(h)
-  else chosen.add(h)
-  drawSites()
 }
 function formula(mol) {
   const counts = new Map()
@@ -368,11 +419,15 @@ function drawModel() {
 }
 const siteLabel = (s,mol = stepById(step().originId)?.mol || step().mol) =>
   esc(atomLabel(s.o,mol)) + '–' + esc(atomLabel(s.h,mol))
-function drawSites() {
+function drawSites(reveal = false) {
   const box = $('#siteBox'), s = step()
-  const {sites,current,kinds,common} = visibleSites(s.mol)
   const ids = selection?.get() || []
-  const marks = page === 'build' ? [] : sites.filter(a => chosen.has(a.h)).flatMap(a => [a.o,a.h])
+  const showSites = page === 'work' && !s.site && !s.rawConflict
+  const {sites,current,kinds,common,chosen} = showSites ? visibleSites(s.mol, ids, reveal) : {sites:[],chosen:new Set()}
+  const marked = sites.filter(a=>chosen.has(a.h))
+  // The selection layer already outlines the actual atom set. Extra labels on
+  // neighbouring hydrogens can obscure those outlines at small scales.
+  const marks = tool==='select' ? [] : marked.flatMap(a=>[a.o,a.h])
   if (s.site && page !== 'build') marks.push(s.site.o)
   if (tool !== 'select') marks.push(...ids)
   view?.highlight(marks)
@@ -382,7 +437,7 @@ function drawSites() {
   $('#picked').textContent = tool === 'draw' ? '单击放置或换元素，拖动连键，点键切换键级' :
     ids.length === 1 ? '已选 ' + atomLabel(ids[0],originMol(s) || s.mol) : '已选 ' + ids.length + ' 个原子'
   $('#element').title = ids.length && tool !== 'draw' ? '替换所选 ' + ids.length + ' 个原子' : '选择绘制元素'
-  box.hidden = page === 'build'
+  box.hidden = page !== 'work'
   drawBuilder()
   studio?.refresh()
   handles?.refresh()
@@ -399,25 +454,58 @@ function drawSites() {
       (s.raw || s.rawEdited) ? '请在原文中核对几何来源。未读取检查点文件。' : '选择画笔，在画布单击放置原子，或拖动绘制化学键。')) + '</p>'
     return
   }
-  const available = sites.filter(site => !project.steps.some(t => t.originId === s.id && t.site?.o === site.o && t.site?.h === site.h))
-  const anyFree = available.some(a => !chosen.has(a.h))
+  const branched = new Map(project.steps.filter(t=>t.originId===s.id && t.site).map(t=>[t.site.h,t.site.o]))
+  const available = sites.filter(site => branched.get(site.h)!==site.o)
   const pending = available.filter(a => chosen.has(a.h))
+  const anyFree = pending.length < available.length
+  // Pin only in the picker. The confirmation sheet and the new branches
+  // retain the original input order regardless of the order of clicks.
+  const rows = sites.map((site,i)=>({site,i}))
+  const pinned = rows.filter(({site})=>chosen.has(site.h)).concat(rows.filter(({site})=>!chosen.has(site.h)))
   const groups = (common.length > 1 ? [['polar','常见供氢键']] : []).concat(kinds.map(k => [k,k+'–H']),[['*','全部 X–H']])
   const selector = kinds.length > 1 ? '<select id="siteFilter" aria-label="按成键元素筛选">' +
     groups.map(([id,label]) => '<option value="' + id + '" ' + (id === current ? 'selected' : '') + '>' + label + '</option>').join('') + '</select>' : ''
-  box.innerHTML = '<div class="row between wrap"><h3>比较供氢位点</h3><div class="row">' + selector + '<button id="allSites">' +
-    (anyFree ? '全选' : '清空选择') + '</button></div></div><div class="sites">' +
-    sites.map((site,i) => '<button data-site="' + i + '" aria-pressed="' + chosen.has(site.h) +
-      '" class="' + (chosen.has(site.h) ? 'on' : '') + '">' + siteLabel(site) +
-      (available.includes(site) ? '' : ' ✓') + '</button>').join('') + '</div><div class="row between wrap"><small>' +
-    (pending.length ? '将生成 ' + pending.length + ' 个独立分支' : available.length ? '选择上方位点 · 未按强弱排序' : '全部位点已建分支') +
+  const scroll = reveal ? 0 : box.querySelector('.sites')?.scrollTop || 0
+  const hidden = chosen.size-marked.length
+  const summary = marked.length ? '已选 '+marked.length+' / '+sites.length+' · '+(pending.length ? '可生成 '+pending.length+' 个分支' : '均已建分支') :
+    hidden ? '选区有 '+hidden+' 项在筛选范围外' : available.length ? '共 '+sites.length+' 项 · 未按强弱排序' : '全部位点已建分支'
+  box.innerHTML = '<div class="row between site-head"><h3>比较供氢位点</h3><div class="row">' + selector + '<button id="allSites" ' +
+    (!anyFree && !marked.length ? 'disabled' : '')+'>'+(anyFree ? '全选' : '清空') + '</button></div></div>' +
+    '<div class="sites" role="group" aria-label="供氢位点，已选置顶">' +
+    pinned.map(({site,i}) => {
+      const label=siteLabel(site), built=branched.get(site.h)===site.o
+      return '<button data-site="' + i + '" aria-pressed="' + chosen.has(site.h) +
+        '" class="' + (chosen.has(site.h) ? 'on' : '') + '" title="'+label+(built?' · 已建分支':'')+'"><span>' +
+        label+'</span>'+(built ? ' ✓' : '')+'</button>'
+    }).join('') + '</div><div class="row between site-foot"><small role="status">' +
+    summary +
     '</small><button class="primary" id="branch" ' + (!pending.length ? 'disabled' : '') + '>' + icon('flow') + '生成分支</button></div>'
-  if ($('#siteFilter')) $('#siteFilter').onchange = e => { chosen.clear(); siteFilter=e.target.value; drawSites() }
-  for (const b of all('[data-site]')) b.onclick = () => toggleSite(sites[b.dataset.site].h)
-  click('#allSites',() => {
-    chosen.clear()
-    if (anyFree) available.forEach(a => chosen.add(a.h))
+  box.querySelector('.sites').scrollTop = scroll
+  if ($('#siteFilter')) $('#siteFilter').onchange = e => {
+    siteFilter=e.target.value
     drawSites()
+    box.querySelector('.sites').scrollTop=0
+    $('#siteFilter').focus({preventScroll:true})
+  }
+  // Change only the affected group, keeping all unrelated atom selections.
+  function changeSites(group, wanted) {
+    const next=new Set(ids)
+    for(const p of group) { next.delete(p.o); next.delete(p.h) }
+    for(const p of wanted) next.add(p.h)
+    selection.set(next)
+    drawSites()
+    box.querySelector('.sites').scrollTop=0
+  }
+  for (const b of all('[data-site]')) b.onclick = event => {
+    const site=sites[b.dataset.site]
+    const group=sites.filter(p=>p.o===site.o)
+    changeSites(group,group.filter(p=>chosen.has(p.h)!==(p.h===site.h)))
+    const target=box.querySelector('[data-site="'+b.dataset.site+'"]')
+    target.focus({preventScroll:event.detail!==0})
+  }
+  click('#allSites',() => {
+    changeSites(sites,anyFree ? available : [])
+    $('#allSites').focus({preventScroll:true})
   })
   click('#branch',async () => {
     const before = project
@@ -448,23 +536,18 @@ function drawSites() {
 function drawSteps() {
   const s = step(), list = $('#stepList')
   $('#count').textContent = project.steps.length
-  const y = list.scrollTop
-  list.innerHTML = project.steps.map((t,i) => {
+  stepOrder.render(project.steps.map((t,i) => {
     const active = t.id === s.id
     const label = t.site ? siteLabel(t.site,originMol(t) || t.mol) : esc(t.settings.route || '输入草稿')
     return '<div class="step' + (active ? ' active' : '') + '"><button data-step-id="' + esc(t.id) +
       '" class="entry" title="' + esc(t.name) + '"><span class="num">' + (i+1) + '</span><div><b>' +
       esc(t.name) + '</b><small>' + label + '</small></div></button>' +
-      (active ? '<div class="reorder"><button id="up" title="上移" ' + (!i ? 'disabled' : '') + '>' + icon('up') +
-        '</button><button id="down" title="下移" ' + (i === project.steps.length-1 ? 'disabled' : '') + '>' + icon('down') + '</button></div>' : '') +
+      (active ? reorderButtons(i,project.steps.length) : '') +
       '<button data-remove="' + i + '" ' + (active ? 'id="removeStep" ' : '') +
       (project.steps.length === 1 ? 'disabled ' : '') + 'class="minus" title="移除 ' + esc(t.name) + '">−</button></div>'
-  }).join('')
-  list.scrollTop = y
+  }).join(''))
   for (const b of all('[data-step-id]')) b.onclick = () => choose(b.dataset.stepId)
-  for (const b of list.querySelectorAll('[data-remove]')) b.onclick = guarded(() => edit('remove',{id:project.steps[b.dataset.remove].id}))
-  click('#up',() => edit('move',{direction:-1}))
-  click('#down',() => edit('move',{direction:1}))
+  for (const b of list.querySelectorAll('[data-remove]')) b.onclick = guarded(() => removeStep(project.steps[b.dataset.remove].id))
   const sources = project.steps.filter(t => t !== s && compatibleSource(s,t))
   const parent = stepById(s.parentId)
   $('#linkage').innerHTML = '<b>结构来源</b><select aria-label="结构来源" id="parent"><option value="">自动 · ' +
@@ -473,6 +556,7 @@ function drawSteps() {
       '>固定 · ' + esc(t.name) + '</option>').join('') + (s.locked && !sources.includes(parent) ?
         '<option disabled selected>来源失效</option>' : '') +
     '</select><small>' + (s.originId && !parent ? '请恢复来源或撤销移除' : s.locked ? '移动步骤后仍保留此来源' : '自动继承兼容的前置步骤') + '</small>'
+  $('#linkage small').title='依赖变化不会改写原始坐标，读取检查点需另行核对。'
   $('#parent').onchange = guarded(e => {
     if (!panels.checkPending($('#panel'),notify)) return drawSteps()
     edit('update',{patch:e.target.value ? {parentId:sources[e.target.value-1].id} : {locked:false}})
@@ -483,12 +567,12 @@ function sideTab(name) {
   for (const b of all('button[data-tab]')) b.classList.toggle('active',b.dataset.tab === name)
   if (name === 'steps') $('.step.active')?.scrollIntoView({block:'nearest'})
 }
-function render() {
+function render(restoredRecordId) {
   status()
-  if ($('#work').hidden) return other()
+  if ($('#work').hidden) return other(restoredRecordId)
   drawModel()
   drawSteps()
-  panels.renderPanel($('#panel'), project, {onPatch:patchPanel,onExport:desktop.saveText,notify,
+  panels.renderPanel($('#panel'), project, {onPatch:patchPanel,onExport:desktop.saveText,notify,getCapacity:()=>machineCapacity,
     getSelection:() => selection?.get() || [], onVisualCopy:visualCopy,onPending(){
       if (panels.hasPending($('#panel'))) sideTab('params')
       status()
@@ -511,6 +595,8 @@ function navigate(next) {
   $('#work').classList.toggle('build',page === 'build')
   $('#builder').hidden = page !== 'build'
   if (work) $('#other').replaceChildren()
+  // A modelling selection (for example an atom locked in the builder) must
+  // not change the task's filter. Only a new selection on this page reveals it.
   render()
   if (work) refreshView()
   if (prev !== current) animatePage(prev,current)
@@ -527,7 +613,7 @@ async function refreshRecent() {
     '<button data-forget="' + i + '" title="从最近打开中移除，保留项目文件" aria-label="从最近打开中移除 ' +
     esc(file.name) + '"><svg class="orb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18L18 6"/></svg></button></div>'
   ).join('') || '<p>还没有最近打开的项目</p>'
-  for (const b of list.querySelectorAll('[data-recent]')) b.onclick = guarded(() => switchFile(() => openProject(recent[b.dataset.recent].path)))
+  for (const b of list.querySelectorAll('[data-recent]')) b.onclick = guarded(() => switchFile('project',recent[b.dataset.recent].path))
   for (const b of list.querySelectorAll('[data-forget]')) b.onclick = guarded(async () => {
     const index = Number(b.dataset.forget)
     b.disabled = true
@@ -553,8 +639,8 @@ function showProjects(el) {
     click('#resume',() => navigate('work'))
   }
   click('#new',() => projectDetails(true))
-  click('#startOpen',() => switchFile(() => openProject()))
-  click('#startImport',() => switchFile(importStructure))
+  click('#startOpen',() => switchFile('project'))
+  click('#startImport',() => switchFile('structure'))
   click('#showRecent',async () => {
     const list = $('#recent')
     list.hidden = !list.hidden
@@ -566,22 +652,26 @@ function showProjects(el) {
     }
   })
 }
-function other() {
+function other(restoredRecordId) {
   const el = $('#other')
   const camera = view?.getCamera(), cameraStepId = project.activeId
   const onCamera = next => { if (next && cameraStepId === project.activeId) view.setCamera(next) }
   if (page === 'research') {
     const checked = checkSteps(project.records.map(r=>r.id===researchRecord?.id ? researchRecord : r),project.steps)
     const record = checked.find(item=>item.id===researchRecord?.id)
-    research.show(el,{project:{...project,records:checked},camera,onCamera,exportImage:source=>openFigure(source,notify),
+    research.show(el,{island,project:{...project,records:checked},camera,onCamera,exportImage:source=>openFigure(source,notify),
       step:step(),notify,record,goResults:()=>navigate('results')})
     researchRecord=null
   } else if (page === 'results') {
     const source = project
-    renderResults(el,project,{camera,onCamera,cameraStepId,onChange:next => {
-      if (source !== project || page !== 'results') return notify('项目已切换，请重新操作。')
+    renderResults(el,project,{island,camera,onCamera,cameraStepId,restoredRecordId,onChange:next => {
+      if (source !== project || page !== 'results') {notify('项目已切换，请重新操作。');return false}
       reviewing = false
       apply(next)
+      if(source.records.length>next.records.length) {
+        const record=source.records.find(item=>!next.records.some(r=>r.id===item.id))
+        removalNotice('minus',record?.source || '分析结果')
+      }
     },
       onDraft:dirty => { reviewing = dirty; status() },
       onGeometry:appendGeometry,
@@ -605,6 +695,9 @@ async function save(asNew = false) {
   if (!activeProject || saving || !checkDraft()) return false
   const shell = $('#shell'), wasInert = shell.inert
   saving = true
+  const kind=asNew || mustSaveAs(originalVersion)?'saveAs':'save'
+  const receipt=kind==='saveAs'?'save-copy':'save-original'
+  let written=false
   try {
     // Commit pending field edits before taking the snapshot, also on Ctrl+S.
     if (document.activeElement?.matches('input,textarea,[contenteditable=true]')) document.activeElement.blur()
@@ -613,7 +706,7 @@ async function save(asNew = false) {
     let current = validateProject(project)
     current.records.forEach(validateRecord)
     const legacy = mustSaveAs(originalVersion)
-    if (legacy && await modal('另存 1.0 副本','<p>原项目仍可在旧版中打开。请为 1.0 的视角、配色和锁定设置选择一个新文件。</p>',buttons('另存副本')) !== 'ok') return false
+    if (legacy && await modal('另存 1.1 副本','<p>原项目仍可在旧版中打开。请为 1.1 的视角、配色和锁定设置选择一个新文件。</p>',buttons('另存副本')) !== 'ok') return false
     const choose = !path || legacy || asNew
     // Only a new copy of an existing file forks its calculation history.
     // Cancelled pickers leave both the live ID and its undo history intact.
@@ -622,16 +715,26 @@ async function save(asNew = false) {
       current = {...current,projectId:crypto.randomUUID()}
       delete current.legacyProjectName
     }
-    const suffix = legacy ? ' - 1.0' : asNew && path ? ' - 副本' : ''
+    const suffix = legacy ? ' - 1.1' : asNew && path ? ' - 副本' : ''
     const filename = current.name.replace(/[\\/:*?"<>|\x00-\x1f]/g,'_').slice(0,100) + suffix + '.orbp'
+    const native = desktop.jobApi.native
+    if (!choose && native) island.push({kind,state:'pending',key:receipt,text:'正在保存'})
     const result = await desktop.saveText(filename, JSON.stringify(current,null,2),choose ? null : path,choose)
-    if (!result) return false
+    if (!result) {if(!choose) island.forget(receipt);return false}
+    if (!native) {
+      // A download request cannot confirm a write or authorize leaving the project.
+      island.push({kind:'export',key:receipt,text:'已发起下载',detail:'请在浏览器中确认下载结果。确认文件可用后，如需离开，请选择「不保存」。'})
+      return false
+    }
+    written=true
     const dest = typeof result === 'string' ? result : result.path
     const title = choose ? result.name || projectStem(dest) : current.name
     if (fork) {
       // The new document starts with its own clean history. Undo must not
       // restore the original project's identity or any old file association.
       back.length = forward.length = 0
+      revision++
+      island.clear()
       research.reset()
       researchRecord=null
     } else if (choose) {
@@ -645,9 +748,19 @@ async function save(asNew = false) {
     path = dest
     if (choose && (page !== 'research' || fork)) render()
     else status()
-    notify((asNew || legacy ? '已另存并切换至 ' : '已保存 · ') + dest.split(/[\\/]/).pop() +
-      (result.warning ? '。未能更新最近项目：' + result.warning : ''))
+    const detail=(asNew || legacy ? '已另存并切换至 ' : '已保存 · ') + dest.split(/[\\/]/).pop()
+    island.push({kind,key:receipt,state:'success',text:kind==='saveAs'?'另存成功':'保存成功',detail,
+      valid:()=>!different() && !reviewing && !panels.hasPending($('#panel'))})
+    if(result.warning) island.push({kind:'notice',key:'recent',state:'failure',text:'列表未更新',detail:'文件已保存。最近项目未更新 · '+result.warning})
+    else island.forget('recent')
     return !different()
+  } catch(error) {
+    if(written) throw error
+    const original=project.projectId
+    island.push({kind,key:receipt,state:'failure',text:kind==='saveAs'?'另存失败':'保存失败',
+      detail:String(error.message||error),action:'重试',valid:()=>project.projectId===original,
+      run:()=>{if(!switching && project.projectId===original) return save(asNew)}})
+    return false
   } finally { saving = false; shell.inert = wasInert }
 }
 async function canLeave() {
@@ -659,12 +772,17 @@ async function canLeave() {
 }
 window.requestClose = guarded(() => !switching && canLeave())
 window.addEventListener('orbnest-close-error',e=>notify(e.detail))
-async function switchFile(action) {
+async function switchFile(type,recentPath) {
   if (switching || saving || dialog.open || !checkDraft()) return
   switching = true
   $('#shell').inert = true
-  try { await action() }
-  finally { switching = false; $('#shell').inert = false }
+  try {
+    if (type === 'project') await openProject(recentPath)
+    else await importStructure()
+  } catch (error) {
+    island.push({kind:'import',key:'import:'+type,state:'failure',text:type==='project'?'打开失败':'导入失败',
+      detail:String(error.message || error),action:'重选',run:()=>switchFile(type)})
+  } finally { switching = false; $('#shell').inert = false }
 }
 function replaceProject(next, dest = null, clean = false) {
   const version = clean ? next.version : 3
@@ -675,6 +793,8 @@ function replaceProject(next, dest = null, clean = false) {
     const name=displayStepName(s,parents.get(s.originId))
     return name===s.name ? s : {...s,name}
   })}
+  revision++
+  island.clear()
   originalVersion = version
   research.reset()
   researchRecord=null
@@ -722,7 +842,10 @@ async function openProject(recentPath) {
   const unsaved = different()
   if (!await canLeave()) return
   // The file chooser read the old bytes before the user elected to save.
-  if (unsaved && !different() && path === file.path) return
+  if (unsaved && !different() && path === file.path) {
+    island.forget('import:project')
+    return
+  }
   await desktop.acceptProject(file)
   const missing=next.records.filter(r=>!r.available)
   if (desktop.jobApi.native && missing.length && missing.length<=256) {
@@ -735,7 +858,8 @@ async function openProject(recentPath) {
     }
   }
   replaceProject(next,file.path,true)
-  notify(next.records.some(r => !r.available) ? '部分日志缺失或已变更，请在结果分析中重新定位' : '已打开 · ' + file.name)
+  if(next.records.some(r=>!r.available)) island.push({kind:'import',text:'日志待核',detail:'部分日志缺失或已变更，请在结果分析中重新定位'})
+  else island.push({kind:'import',state:'success',text:'已打开项目',detail:file.name})
 }
 function fromStructure(file) {
   const name = file.name.replace(/\.[^.]*$/,'')
@@ -782,7 +906,8 @@ async function importStructure() {
       navigate('work')
     } else return
   }
-  notify(gjf?.issues.length ? gjf.issues.join(' · ') : '已导入 · ' + file.name)
+  island.push({kind:'import',key:'import:structure',state:gjf?.issues.length?'info':'success',
+    text:gjf?.issues.length?'输入待核对':'已导入结构',detail:gjf?.issues.length?gjf.issues.join(' · '):file.name})
 }
 function appendGeometry(record,options) {
   if (!checkDraft()) return
@@ -798,6 +923,7 @@ function appendGeometry(record,options) {
 }
 
 function showEngine(env) {
+  machineCapacity=env.capacity
   engineState = env.available ? 'Gaussian 16 · 本机可用' : '需选择 g16.exe'
   status()
 }
@@ -805,7 +931,11 @@ function connectJobs(){
   jobs = bindJobs({
     getProject:() => project,getPath:() => path,api:desktop.jobApi,notify,
     onEnvironment:showEngine,
-    showJobs:() => navigate('jobs'),
+    showJobs:() => {
+      if (switching || saving || document.querySelector('dialog[open]') || !checkDraft()) return false
+      navigate('jobs')
+      return true
+    },
     draftFromSource:file => fromStructure(file).steps[0],
     onBranch:drafts => {
       if (!drafts.length) throw new Error('没有可恢复的步骤')
@@ -835,7 +965,7 @@ function connectJobs(){
       if (before !== project) throw new Error('当前项目已变化，请重新导入')
       apply({...project,records})
       navigate('results')
-      notify('已导入 ' + job.name + ' 的日志，请核对步骤与比较角色。')
+      island.push({kind:'import',state:'success',text:'已导入日志',detail:'已导入 '+job.name+' 的日志，请核对步骤与比较角色。'})
     },
     onDraft:async (file,job) => {
       const draft = fromStructure(file).steps[0]
@@ -882,7 +1012,7 @@ function bind() {
   icons()
   bindChrome({notify})
   function guardParameters(e) {
-    if (e.target.closest('#panel,#traffic,dialog,button[data-tab=params]') || !panels.hasPending($('#panel'))) return
+    if (e.target.closest('#island,#panel,#traffic,dialog,button[data-tab=params]') || !panels.hasPending($('#panel'))) return
     if (e.type==='pointerdown' && !e.target.closest('#stage')) return
     if (e.type==='click' && !e.target.closest('button,select,input,[data-step-id]')) return
     e.preventDefault()
@@ -902,7 +1032,7 @@ function bind() {
   for (const b of all('[data-tool]')) b.onclick = guarded(() => setTool(b.dataset.tool))
   selection = bindSelection($('#viewer'),{
     getProjection:() => view.projectAtoms(), getMol:() => step().mol, pick:(x,y)=>view.pick(x,y),
-    onSelection:()=>drawSites(), onSingleClick:onSelection,
+    onSelection:()=>drawSites(true),
     onDelete:guarded(ids => runEdit({type:'delete',ids})), notify
   })
   view.subscribe(selection.refresh)
@@ -919,10 +1049,10 @@ function bind() {
   click('#camera',() => { view.reset(); refreshView() })
   click('#erase',() => runEdit({type:'delete',ids:selection.get()}))
   click('#name',() => projectDetails(false))
-  click('#open',() => switchFile(() => openProject()))
+  click('#open',() => switchFile('project'))
   click('#save',() => save())
   click('#saveAs',() => save(true))
-  click('#importBtn',() => switchFile(importStructure))
+  click('#importBtn',() => switchFile('structure'))
   click('#add',() => edit('add'))
   click('#copy',() => edit('copy'))
   click('#batchSteps',() => {
@@ -942,8 +1072,8 @@ function bind() {
   click('#checkFlow',() => jobs.check(true))
   click('#prefs',async () => {
     const choice = await modal('偏好设置','<h3>工作台分栏</h3><p>拖动分隔线调整栏宽，双击单独复位。布局仅保存在这台电脑上。</p>' +
-      '<div class="block"><b>' + esc($('#engine').textContent) + '</b><p>' + esc($('#engine').title) +
-      '</p></div><p>OrbNest · 1.0.0</p>','<button value="">关闭</button><button value="ok">重置全部栏宽</button><button class="primary" value="engine">Gaussian 16 设置</button>')
+      widthPreferences() + '<div class="block"><b>' + esc($('#engine').textContent) + '</b><p>' + esc($('#engine').title) +
+      '</p></div><p>OrbNest · 1.1.0</p>','<button formnovalidate value="">关闭</button><button formnovalidate value="ok">重置全部栏宽</button><button formnovalidate class="primary" value="engine">Gaussian 16 设置</button>')
     if (choice === 'engine') await jobs.settings()
     if (choice === 'ok') resetWidths()
   })
@@ -968,7 +1098,7 @@ function bind() {
       if (!saving && checkDraft()) guarded(() => projectDetails(true))()
       return
     }
-    const input = e.target.closest('input,textarea,[contenteditable=true]')
+    const input = e.target.closest('input:not([type=range]),textarea,[contenteditable=true]')
     let button
     if (key === 's') button = e.shiftKey ? '#saveAs' : '#save'
     if (key === 'o') button = '#open'
@@ -1000,6 +1130,7 @@ async function namedView(save) {
 function bindStudio() {
   const context = {
     view,getStep:step,getSelection:()=>selection.get(),getTool:()=>tool,setTool,
+    getOriginMol:()=>originMol(step()),
     setSelection:ids=>{selection.set(ids);drawSites()},getLocks,runEdit,notify,
     readOnly:()=>readOnlyGeometry(),
     setLocks(ids) {
@@ -1146,6 +1277,19 @@ async function selfTest() {
 async function start() {
   $('#shell').inert = true
   icons()
+  let moveGroup=0, movedId, movedAt
+  stepOrder=bindStepOrder($('#stepList'),{
+    getProject:()=>project,canEdit:()=>!saving && !switching && !dialog.open && checkDraft(),
+    notify,select:choose,confirm:html=>modal('确认结构来源变更',html,buttons('确认移动','confirmMove')).then(v=>v==='ok'),
+    commit(next,{kind,position,distance}) {
+      const name=next.steps.find(item=>item.id===next.activeId).name
+      if(movedId!==next.activeId || movedAt!==revision) moveGroup++
+      apply(next)
+      movedId=next.activeId
+      movedAt=revision
+      island.push({kind,state:'success',key:'sort:'+moveGroup,count:distance,position,detail:'「'+name+'」移至第 '+position+' 位'})
+    }
+  })
   sideTab('params')
   navigate('projects')
   const engine = $('#engine')

@@ -1,0 +1,54 @@
+/* The header endpoints never move when a second operation arrives. */
+#shell > header {position:relative; z-index:12; container-type:inline-size; overflow:visible}
+#shell > header:has(#islandDetails:not([hidden])) {z-index:65}
+#shell > header #name {max-width:min(31%,calc(50% - 205px))}
+#shell > header #pageName {max-width:6em;overflow:hidden;text-overflow:ellipsis}
+#island {position:absolute;top:50%;left:50%;translate:-50% -50%;width:160px;height:34px;
+  display:grid;place-items:center;isolation:isolate;line-height:1.35;--ember:#ffb263}
+#island #saveState {margin:0;font-size:12px;display:inline-flex;gap:7px;align-items:center;
+  color:#53565c;transition:opacity 100ms}
+#island #saveState::before {content:"";width:11px;height:9px;border:1.2px solid #989ca3;
+ border-radius:50%;rotate:-28deg;background:radial-gradient(circle at 78% 22%,#d88332 1.7px,transparent 2px)}
+#shell.no-project #saveState {display:none}
+#island:has(#islandActive:not([hidden])) #saveState {opacity:0}
+#shell:not(.no-project) #name[data-modified]::after {content:"";border-radius:50%;width:5px;height:5px;background:#bd772e;flex:none}
+#islandActive,#islandBody {position:absolute;inset:0;width:160px;height:34px}
+#islandBody {border-radius:18px;padding:0;display:block;line-height:0;background:transparent;transform:none}
+#islandBody svg {display:block;width:100%;height:100%;overflow:visible;filter:drop-shadow(0 2px 2.5px #12141b21)}
+#islandText {font-weight:500;fill:#fafafa;letter-spacing:.15px;pointer-events:none}
+#islandAction {position:absolute;right:4px;top:3px;height:28px;border-radius:15px;color:var(--ember);
+ line-height:1;padding:0 5px;min-width:34px;font-weight:550;font-size:11.5px;background:transparent;transition:background 100ms}
+#islandAction[data-ack] {font-size:10.5px;letter-spacing:0;padding-inline:4px}
+#islandAction:hover {background:#ffffff16}
+#island #islandAction:active {background:#ffffff2b;transform:none}
+.modal-notice {max-width:520px;margin:10px 0 0;white-space:pre-line;overflow-wrap:anywhere;color:var(--muted);font-size:12px}
+#island [data-warn] {color:#ad3b32}
+#islandDetails {position:absolute;top:40px;left:50%;translate:-50% 0;
+ width:min(338px,80vw);padding:10px 12px;border-radius:17px;background:#fffffff7;
+ backdrop-filter:blur(28px) saturate(1.25);box-shadow:0 15px 42px #13172220,0 2px 6px #1317220c;
+ border:1px solid #17181e22;cursor:default;z-index:4;color:var(--ink)}
+#islandDetails .island-head,#islandDetails article {display:flex;gap:10px;align-items:center;justify-content:space-between}
+#islandDetails .island-head {padding:0 1px 5px 4px}
+#islandDetails .island-head button {font-size:17px;padding:0;line-height:1;width:26px;height:26px;border-radius:50%;background:#0001}
+#islandList {max-height:min(52vh,360px);overflow:auto;overscroll-behavior:contain}
+#islandDetails article {padding:10px 4px;border-top:1px solid var(--line);font-size:12.5px;overflow-wrap:anywhere;user-select:text}
+#islandDetails article p {font-size:12px;line-height:1.55;color:var(--muted);white-space:pre-line;margin-top:4px}
+#islandDetails article button {padding:5px 9px;background:#1010140c;font-size:12px}
+#islandDetails article button.acknowledge {font-size:11px;font-weight:500;padding:5px 8px}
+#islandDetails article button:hover {background:#10101418}
+#islandDetails article span {display:grid;gap:4px}
+#shell ~ #toast,body #toast {position:fixed;inset:0 auto auto 0;transform:none;clip-path:inset(50%);overflow:hidden;
+ width:1px;height:1px;padding:0;margin:0;background:none;pointer-events:none}
+@container (width < 700px) {
+ #shell > header #name {max-width:calc(50% - 115px)}
+ #shell > header #name+i, #shell:not(.no-project) > header #pageName {display:none}
+ #shell > header > button {padding-inline:6px}
+}
+@media (prefers-reduced-motion:reduce) {
+ #island,#island *,#shell .step,#shell .step button {animation:none!important;transition:none!important}
+}
+@media (forced-colors:active) {
+ #islandBody, #islandAction {forced-color-adjust:none}
+ #islandBody {outline:1px solid CanvasText}
+ #islandDetails article button {border:1px solid ButtonText}
+}

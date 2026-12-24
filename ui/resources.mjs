@@ -20,6 +20,12 @@ export function describe({cores, memoryBytes}) {
 
 export const available = cap => Math.min(cap.memoryMib, cap.availableMib)
 
+// 手动请求以机器上限为准。可用内存波动只影响出队时机。
+export function manualLimit(cap, key) {
+  if (key === 'cores') return cap?.logical
+  if (key === 'memMB' && Number.isSafeInteger(cap?.memoryMib)) return cap.memoryMib - overhead
+}
+
 // 同一个前置尚未完成时不把它的后续加入本轮。每轮保留手动值，自动项均分余量。
 // 这里仅决定每项的固定资源请求。运行时的出队顺序仍由桌面端按实时余量决定。
 export function planResources(items, cap, maxParallel) {

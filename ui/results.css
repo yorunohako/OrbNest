@@ -98,6 +98,7 @@
   text-align: center;
   box-shadow: -1px 0 var(--r-line);
 }
+.results-page .r-list th { z-index: 1; }
 .results-page .r-list th.r-remove-cell { z-index: 2; }
 .results-page .r-list td.r-remove-cell { padding-block: 3px; background: inherit; }
 .results-page .r-list tbody tr:not([aria-selected=true]):not(:hover) { background: white; }
@@ -136,6 +137,22 @@
   white-space: nowrap;
   font-weight: 550;
 }
+/* 原位标记使用文件名栏里的空间，收起时不移动整表的操作入口。 */
+.results-page .r-list tbody td:first-child { min-width: 114px; }
+.results-page .r-list tbody tr:has(.r-restored) { outline: 1px solid var(--r-ink); outline-offset: -2px; }
+.results-page .r-list td:has(.r-restored) { position: relative; }
+.results-page .r-restored {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 46px;
+  border: 1px solid currentColor;
+  border-radius: 5px;
+  font-size: 12px;
+  text-align: center;
+}
+.results-page .r-restored + .r-name { width: calc(100% - 52px); }
 .results-page td:nth-child(2) { max-width: 90px; overflow: hidden; text-overflow: ellipsis; }
 .results-page .r-details {
   flex: 1 1 60%;

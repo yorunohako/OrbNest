@@ -309,7 +309,6 @@ export async function openFigure(source, notify) {
       clearTimeout(timer)
       stop.abort()
       dialog.remove()
-      if (result) notify?.('已导出 PNG。')
       resolve(result)
     }
   })

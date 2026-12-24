@@ -19,7 +19,7 @@ export function overlaySources(project) {
   for (const record of project.records ?? []) {
     const line = record.evidence?.geometry?.line
     const rows = record.geometry
-    if (!record.available || !record.source?.trim() || record.kind !== 'calculation' || record.linkIssue ||
+    if (!record.available || !record.source?.trim() || record.kind !== 'calculation' || record.linkIssue || record.stepIssue ||
         !Number.isSafeInteger(line) || line <= 0 || !Array.isArray(rows) || !rows.length ||
         !rows.every(row => Array.isArray(row) && row.length === 4 && Number.isInteger(row[0]) &&
           ELEMENTS[row[0]] && row.every(Number.isFinite))) continue
@@ -42,7 +42,7 @@ export function overlaySources(project) {
 
 // Use one scene for superposition and one per structure for split view.
 // Explicit bond indices keep coincident structures chemically separate.
-export function comparisonViews(panes,layers,{camera,onCamera,onPick,preview=false,numbered=false} = {}) {
+export function comparisonViews(panes,layers,{camera,onCamera,onPick,preview=false,independent=false,numbered=false} = {}) {
   const views = [], markers = []
   const together = panes.length === 1
   // 配对预览只共享比例，各自居中。拟合后连中心也统一，叠合时用同一坐标系。
@@ -50,11 +50,13 @@ export function comparisonViews(panes,layers,{camera,onCamera,onPick,preview=fal
     : [moleculeFrame(layers.flatMap(layer=>layer.mol.atoms))]
   const diameter = Math.max(...frames.map(frame=>frame.diameter))
   const sharedPose = p => p && {yaw:p.yaw,pitch:p.pitch,roll:p.roll ?? 0,
-    zoom:p.zoom,panX:p.panX ?? 0,panY:p.panY ?? 0}
+    zoom:p.zoom,panX:p.panX ?? 0,panY:p.panY ?? 0,
+    ...(!preview && p.x!=null ? {x:p.x,y:p.y,z:p.z} : {})}
   let pose = sharedPose(camera)
   function sync(origin,next) {
+    if (independent && origin!==0) return
     pose = sharedPose(next)
-    views.forEach((v,i) => { if (i !== origin) v.setCamera(pose) })
+    if (!independent) views.forEach((v,i) => { if (i !== origin) v.setCamera(pose) })
     onCamera?.(pose)
   }
   function destroy() {
@@ -83,11 +85,11 @@ export function comparisonViews(panes,layers,{camera,onCamera,onPick,preview=fal
         }
       }
       const homeFrame = {...frames[preview ? i : 0],diameter}
-      const view = moleculeView(pane,{atoms,bonds,colors,bondColors,labels,homeFrame,camera:pose,
+      const view = moleculeView(pane,{atoms,bonds,colors,bondColors,labels,homeFrame,camera:independent && i ? undefined : pose,
         onPick:k => onPick?.(owners[k],atoms[k].id),onCamera:next => sync(i,next)})
       views.push(view)
       if (!i) pose = sharedPose(view.getCamera())
-      view.canvas.setAttribute('aria-label',(together ? '叠合视图' : layers[i].name+' · 同步分屏')+'。'+view.canvas.title)
+      view.canvas.setAttribute('aria-label',(together ? '叠合视图' : layers[i].name+(independent?' · 独立取景':' · 同步分屏'))+'。'+view.canvas.title)
       markers.push(selected => {
         const highlights = []
         atoms.forEach((atom,k) => {
@@ -130,7 +132,9 @@ export function compareTarget(reference,target,mode = 'all',pairs = [],confirm =
         return state
       }
     }
-    state.result = fitOverlay(reference,target,{mode:'manual',pairs:state.pairs})
+    const result = fitOverlay(reference,target,{mode:'manual',pairs:state.pairs})
+    if (result.mirrored) throw new Error('配对呈镜像，已分别取景。请核对原子顺序或改用手选。')
+    state.result = result
   } catch (err) {
     state.error = err.message
   }
@@ -167,6 +171,7 @@ function showDialog(sources,step,camera) {
       </div>
       <div class="spacer"></div>
       <button data-labels aria-pressed="false" title="显示原子编号">编号</button>
+      <button data-raw aria-pressed="false" title="分别查看参照和当前目标的原始坐标">原始朝向</button>
       <button data-home title="复位所有视角">复位</button>
       <button data-close class="outline" aria-label="关闭多结构对照">关闭</button>
     </div>
@@ -212,7 +217,7 @@ function showDialog(sources,step,camera) {
   const selected = new Map(), controls = new Map()
   let reference = sources.find(s => s.id === step?.id) ?? sources[0]
   let active, views, state, split = false, numbered = false
-  let pose = camera
+  let pose = camera, raw=false, alignedPose
   const color = s => s === reference ? graphite : s.color
 
   function renderViews() {
@@ -220,7 +225,9 @@ function showDialog(sources,step,camera) {
     views = null
     grid.replaceChildren()
     legend.replaceChildren()
-    const preview = !!active && !state.result
+    const preview = !!active && (!state.result || raw)
+    $('[data-raw]').disabled=!state?.result
+    $('[data-raw]').setAttribute('aria-pressed',String(raw))
     const layers = [{source:reference,mol:reference.mol,name:'参照 · '+reference.name,color:graphite}]
     if (preview) layers.push({source:active,mol:active.mol,name:active.name,color:color(active)})
     else for (const [source,{result}] of selected) {
@@ -228,6 +235,8 @@ function showDialog(sources,step,camera) {
         mol:{atoms:result.atoms,bonds:source.mol.bonds}})
     }
     const separate = preview || split && layers.length > 1
+    const independent = preview && !raw
+    $('[data-view=split]').textContent=independent ? '独立取景' : '同步分屏'
     for (const button of all('[data-view]')) {
       button.disabled = preview || !active
       button.setAttribute('aria-pressed',String((button.dataset.view === 'split') === separate))
@@ -235,7 +244,7 @@ function showDialog(sources,step,camera) {
     const groups = separate ? layers : [null]
     grid.style.setProperty('--ov-columns',groups.length === 4 ? 2 : Math.min(groups.length,3))
     grid.classList.toggle('ov-split',separate)
-    if (preview) legend.textContent = '配对预览 · 原始结构分别居中，尚未对齐'
+    if (preview) legend.textContent = raw ? '原始朝向 · 分别居中，位移数值取自配对拟合' : '配对预览 · 原始结构分别居中，尚未对齐'
     else if (!separate) legend.append(...layers.map(l => chip(l.name,l.color)))
     legend.hidden = !legend.childNodes.length
     const panes = groups.map(layer => {
@@ -251,7 +260,7 @@ function showDialog(sources,step,camera) {
       (preview ? '' : '各结构共用同一坐标系。') +
       (layers.some(l => l.source.mol.bondsInferred) ? ' 部分化学键按距离推断。' : '')
     try {
-      views = comparisonViews(panes,layers,{camera:pose,onCamera:p => { pose = p },preview,numbered,
+      views = comparisonViews(panes,layers,{camera:pose,onCamera:p => { pose = p },preview,independent,numbered,
         onPick:(layer,id) => {
           if (!active) return
           const source = layer.source
@@ -336,6 +345,7 @@ function showDialog(sources,step,camera) {
   }
 
   function update() {
+    if (raw) {raw=false;pose=alignedPose}
     state = selected.get(active)
     for (const [source,{box,button,value}] of controls) {
       const entry = selected.get(source)
@@ -384,7 +394,7 @@ function showDialog(sources,step,camera) {
         update()
       }
     })
-    if (next !== previous) pose = undefined
+    if (next !== previous) {raw=false;pose=alignedPose=undefined}
     choose(next === previous ? candidates[0] : previous)
   }
 
@@ -402,7 +412,14 @@ function showDialog(sources,step,camera) {
     e.currentTarget.setAttribute('aria-pressed',String(numbered))
     renderViews()
   }
-  $('[data-home]').onclick = () => { pose = {yaw:0,pitch:0,roll:0,zoom:1,panX:0,panY:0}; renderViews() }
+  const original = () => ({yaw:0,pitch:0,roll:0,zoom:1,panX:0,panY:0})
+  $('[data-raw]').onclick = () => {
+    if (!raw) alignedPose=pose
+    raw=!raw
+    pose=raw ? original() : alignedPose
+    renderViews()
+  }
+  $('[data-home]').onclick = () => { pose = original(); renderViews() }
   $('[data-confirm]').onclick = () => change(state.mode,state.pairs,true)
   $('[data-add]').onclick = () => {
     const a = reference.mol.atoms.find(a => a.id === left.value)

@@ -1,4 +1,5 @@
 import { editMolecule, FRAGMENTS, measureGeometry } from './builder-core.mjs'
+import { fineSlider, geometryBounds } from './fine-slider.mjs'
 import { atomLabels, findHydrogenSites } from './molecule.mjs'
 import { graph, openValence } from './structure-check.mjs'
 import { catalog, catalogWithDrawings } from './catalog.mjs'
@@ -177,6 +178,11 @@ export function bindBuilder(el, actions) {
   const body = $('.bc-body')
   let pane = 'build', state, labels, lineNumbers, blocked = new Set(), page = 0, results = []
   const pageSize = 80
+  const target = $('.bc-target')
+  const geometrySlider = fineSlider(target.querySelector('input'), {
+    row:target, label:'几何目标值', unit:() => state?.ids.length === 2 ? 'Å' : '°',
+    bounds:value => geometryBounds(state.ids.length,value),
+  })
 
   function show(name) {
     pane = name
@@ -238,10 +244,9 @@ export function bindBuilder(el, actions) {
     for (const k of axes) pos.elements['position-' + k].value = single ? format(single[k]) : '0'
     const kind = measures[n]
     const hint = $('.bc-measure-hint')
-    const target = $('.bc-target')
     target.hidden = action('reverse').hidden = !kind
     target.querySelector('input').disabled = !kind
-    target.querySelector('button').disabled = !kind
+    target.querySelector('button.primary').disabled = !kind
     form('geometry').querySelector('h3').textContent = kind || '键长、键角与二面角'
     hint.textContent = '依次选择 2、3 或 4 个相连原子，调整键长、键角或二面角。'
     form('translate').hidden = !mol.atoms.length
@@ -260,7 +265,6 @@ export function bindBuilder(el, actions) {
         return
       }
       hint.textContent = `当前 ${format(value)} ${unit} · 移动 ${labels.get(ids.at(-1))} 一侧`
-      target.querySelector('small').textContent = unit
       target.querySelector('input').value = format(value)
       if (state.locks?.length) {
         // 与拖动手柄相同，试算一次微调以覆盖选区外跟随移动的锁点。反向选择仍可用。
@@ -268,7 +272,7 @@ export function bindBuilder(el, actions) {
         try { editMolecule(mol,{type:'geometry',ids,value:value+delta},{locks:state.locks}) }
         catch (error) {
           hint.textContent = error.message
-          target.querySelector('input').disabled = target.querySelector('button').disabled = true
+          target.querySelector('input').disabled = target.querySelector('button.primary').disabled = true
         }
       }
     } catch (error) {
@@ -327,7 +331,10 @@ export function bindBuilder(el, actions) {
       b.disabled = n !== 2 || (!order && !bond)
       b.setAttribute('aria-pressed',order === bond?.order)
     }
-    if (changed || (locksChanged && n > 1)) geometry(single)
+    if (changed || (locksChanged && n > 1)) {
+      geometry(single)
+      geometrySlider.refresh()
+    }
     else if (!n) form('position').querySelector('button').textContent = `添加 ${element}`
     if (pane === 'list') drawList()
   }

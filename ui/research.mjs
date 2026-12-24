@@ -2,6 +2,8 @@ import * as desktop from './desktop.mjs'
 import { icon } from './icons.mjs'
 import { sourceLabel } from './results.mjs'
 import { sameAtoms } from './grid-mesh.mjs'
+import { orientationFor } from './orientation.mjs'
+import { moleculeFrame } from './research-molecule.mjs'
 
 const sections = [
   ['spin','电荷与自旋',()=>import('./spin-view.mjs')],
@@ -40,7 +42,7 @@ export function createResearch() {
     selected = ''
     gridSession.current = null
   }
-  function show(root,{project,step,notify,record,goResults,camera,onCamera,exportImage}) {
+  function show(root,{project,step,notify,record,goResults,camera,onCamera,exportImage,island}) {
     hide()
     const records = project.records
     // Keep direct, session-only imports. Project logs follow the records in
@@ -49,7 +51,7 @@ export function createResearch() {
     // available flag. Keep only the view pose pending fresh file verification.
     const priorPoses=new Map()
     for (const f of batch) if(f.record && poses.has(f))
-      priorPoses.set(f.record.id,{digest:f.record.digest,pose:poses.get(f)})
+      priorPoses.set(f.record.id,{record:f.record,pose:poses.get(f)})
     batch = batch.filter(f=>!f.record)
     if (record) {
       section = /\b(?:IRC|TS|QST[23])\b/i.test(record.route) ? 'path' : 'spin'
@@ -58,6 +60,9 @@ export function createResearch() {
     const scope = document.createElement('div')
     scope.className = 'science'
     scope.innerHTML = '<div class="science-head"><h1>科研分析</h1><span class="spacer"></span>' +
+      '<div class="science-view"><button data-r-view aria-expanded="false" aria-controls="scienceViews">'+icon('rotate')+'视角'+icon('down')+'</button>'+
+      '<div id="scienceViews" hidden><button data-r-original>'+icon('fit')+'原始朝向</button>'+
+      '<small data-r-unavailable></small></div></div>'+
       '<button data-r-results title="返回项目核验热化学和参考物">'+icon('chart')+'供氢对照</button>' +
       '<button class="outline" data-r-folder>'+icon('folder')+'载入目录</button>' +
       '<button class="primary" data-r-open>'+icon('import')+'载入日志</button></div>' +
@@ -65,14 +70,41 @@ export function createResearch() {
       sections.map(([key,name])=>'<button data-r-tab="'+key+'">'+name+'</button>').join('')+'</div>' +
       '<div class="science-source"><label for="rFile">当前日志</label><select id="rFile"></select>' +
       '<button class="outline" data-r-project>读取项目日志</button><button data-r-clear>清空本批</button></div>' +
-      '<small class="science-info" role="status"></small><div class="science-body"></div>'
+      '<div class="science-status"><small class="science-info" role="status"></small><small data-r-orientation hidden></small></div><div class="science-body"></div>'
     root.replaceChildren(scope)
     root.scrollTop=0
     const $ = s=>scope.querySelector(s)
     const select = $('#rFile'), data = $('.science-source'), info=$('.science-info'), body=$('.science-body')
+    const menu=$('#scienceViews'), trigger=$('[data-r-view]'), original=$('[data-r-original]')
+    const note=$('[data-r-orientation]'), unavailable=$('[data-r-unavailable]')
+    function expand(open) {
+      menu.hidden=!open
+      trigger.setAttribute('aria-expanded',String(open))
+    }
+    trigger.onclick=()=>expand(menu.hidden)
+    const viewTools=$('.science-view')
+    scope.addEventListener('pointerdown',e=>{if(!viewTools.contains(e.target)) expand(false)})
+    viewTools.onfocusout=e=>{if(!viewTools.contains(e.relatedTarget)) expand(false)}
+    viewTools.onkeydown=e=>{
+      if(e.key==='Escape' && !menu.hidden) {e.stopPropagation();expand(false);trigger.focus()}
+    }
+    function showView(view,mode) {
+      viewTools.hidden=section==='energy'
+      original.disabled=!view
+      unavailable.hidden=!!view
+      unavailable.textContent=view ? '' : section==='grid' ? '请先显示可用的等值面。' : '请先载入含完整分子坐标的日志或选择项目结构。'
+      note.hidden=!view
+      note.textContent=view ? mode?.note ?? (view.linked?'与建模视角同步':'独立取景 · 网格坐标未与建模匹配') : ''
+      original.onclick=()=>{
+        expand(false)
+        trigger.focus()
+        view?.reset(true)
+      }
+    }
     const live = key => key===epoch && scope.isConnected
     const busy = value => {
-      for (const c of scope.querySelectorAll('.science-head button,.science-source button,.science-source select')) c.disabled=value
+      for (const c of scope.querySelectorAll('.science-head > button,[data-r-view],.science-source button,.science-source select')) c.disabled=value
+      if (value) expand(false)
       if (!value) {
         select.disabled=!batch.length
         $('[data-r-project]').disabled=!records.length
@@ -108,6 +140,8 @@ export function createResearch() {
     async function render(){
       hide()
       const key=epoch
+      expand(false)
+      showView(null)
       refresh()
       const file = batch.find(f=>f.path===selected) || null
       const host=document.createElement('div')
@@ -121,22 +155,40 @@ export function createResearch() {
           camera={...camera,...next}
           onCamera?.(camera)
         }}
-        function cameraFor(atoms,source=file) {
-          // Gaussian's standard orientation can move the origin even for a
-          // linked step. Only reuse a pivot in the exact same coordinate frame.
-          const linked = !source || (source.record?.stepId===step.id && !source.record.stepIssue)
-          if (linked && sameAtoms(atoms,step.mol.atoms,1e-5)) return {...shared,camera}
-          if (!source) return {}
-          const cached=poses.get(source)
-          const angles = linked && camera ? {yaw:camera.yaw,pitch:camera.pitch,roll:camera.roll} : undefined
-          const local = cached && sameAtoms(atoms,cached.atoms,1e-5) ? cached.camera : angles
-          return {camera:local,onCamera:next=>{
-            if (live(key)) poses.set(source,{atoms,camera:next})
-          }}
+        function cameraFor(atoms,source=file,{numbered=true,segment}={}) {
+          // 自旋表取末段。相互作用页可能回看更早的坐标，须确认实际段次。
+          if (section==='spin' || (section==='interaction' && source?.record?.steps?.at(-1)?.geometry.length))
+            segment='last'
+          const history=poses.get(source) ?? {}
+          const mode=orientationFor({source,atoms,step,camera,previous:history.latest,segment,numbered})
+          // 另一页使用不同构型时，不让它覆盖本页的独立相机。每个页签只留一份取景。
+          const prior=history[section]
+          if (!mode.camera && numbered && prior && prior.segment===segment && sameAtoms(atoms,prior.atoms,1e-5)) {
+            mode.camera=prior.camera
+            mode.diameter=prior.diameter
+          }
+          // 一个连续片段固定使用首帧视锥和支点，用户手动调整之后不随坐标变化重新拟合。
+          const homeFrame=moleculeFrame(atoms)
+          if (mode.diameter!=null) homeFrame.diameter=mode.diameter
+          const remember=local=>{
+            if (!source || !numbered) return
+            history.latest=history[section]={atoms,segment,camera:local,diameter:homeFrame.diameter}
+            poses.set(source,history)
+          }
+          return {camera:mode.camera,homeFrame,onView:view=>{
+              if(!live(key)) return
+              if(view) remember(view.getCamera())
+              showView(view,mode)
+            },
+            onCamera:local=>{
+              if (!live(key)) return
+              remember(local)
+              if (mode.shared) shared.onCamera(mode.shared(local))
+            }}
         }
         const dispose=api.mount(host,{file,files:batch,record:file?.record ?? null,mol:step.mol,
-          exportText:desktop.saveText,saveImage:desktop.saveImage,exportImage,notify,
-          ...(section==='grid' ? {...shared,gridSession} : {cameraFor})})
+          exportText:desktop.saveText,saveImage:desktop.saveImage,exportImage,notify,island,
+          ...(section==='grid' ? {...shared,camera:()=>camera,gridSession,onView:view=>{if(live(key)) showView(view)}} : {cameraFor})})
         if (typeof dispose==='function') {
           if (live(key)) cleanup=dispose
           else dispose()
@@ -189,12 +241,16 @@ export function createResearch() {
           const previous=new Map(batch.filter(f=>f.record).map(f=>[f.record.id,f]))
           for(const f of next){
             const old=previous.get(f.record.id)
-            if(old && old.record.digest===f.record.digest && poses.has(old)) poses.set(f,poses.get(old))
-            else if(priorPoses.get(f.record.id)?.digest===f.record.digest) poses.set(f,priorPoses.get(f.record.id).pose)
+            const prior=old ? {record:old.record,pose:poses.get(old)} : priorPoses.get(f.record.id)
+            if (prior?.pose && ['source','digest','stepId'].every(k=>prior.record[k]===f.record[k]))
+              poses.set(f,prior.pose)
           }
         }
         batch=next
-        if (!projectMode) selected=batch[0].path
+        if (!projectMode) {
+          selected=batch[0].path
+          island?.push({kind:'import',state:'info',text:'已载入 '+batch.length+' 份日志',detail:'仅本次科研分析会话可用，只读。',key:'import:research'})
+        }
         await render()
         if(skipped && scope.isConnected) notify('部分日志为空、超过本批容量或未通过原件核对，仅载入可用文件。')
       } catch(e) {if(live(key)){refresh();problem(e)}}
@@ -205,6 +261,7 @@ export function createResearch() {
       section=tab.dataset.rTab
       if (fromGrid && !batch.length && records.length) {
         hide()
+        showView(null)
         body.replaceChildren()
         refresh()
         return read(true)
@@ -218,7 +275,7 @@ export function createResearch() {
     $('[data-r-folder]').onclick=()=>read(false,true)
     $('[data-r-clear]').onclick=()=>{batch=[];selected='';render()}
     if (record || (!batch.length && records.length && section!=='grid')) {
-      batch=[];refresh();read(true)
+      batch=[];showView(null);refresh();read(true)
     } else render()
   }
   return {show,hide,reset}

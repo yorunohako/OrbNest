@@ -33,6 +33,22 @@
   stroke: currentColor;
   stroke-width: 2.25;
 }
+.geometry-handles .handle-origin-tick,
+.geometry-handles .handle-reference {
+  stroke: #374557;
+  stroke-width: 1.6;
+  filter: drop-shadow(0 0 1.5px white);
+}
+.geometry-handles .handle-reference {
+  fill: #ffffffc9;
+  stroke-dasharray: 4 3;
+}
+.geometry-handles .handle-contact {
+  stroke: #b8350b;
+  stroke-width: 2.25;
+  filter: drop-shadow(0 0 1.5px white);
+}
+.geometry-handles path.handle-contact { stroke-dasharray: 3 3 }
 .geometry-handles .handle-moving {
   stroke-width: 1.8;
   stroke-dasharray: 3 4;
@@ -61,6 +77,13 @@
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
+.geometry-handles .handle-value .handle-original {
+  fill: #ced4dc;
+  font-size: 11px;
+  font-weight: 500;
+}
+.geometry-handles .handle-value .handle-delta { fill: #ffcca2 }
+.geometry-handles .handle-warning rect { fill: #8e300e }
 .geometry-handles .handle-lock circle {
   fill: #323942;
   stroke: white;
@@ -73,3 +96,13 @@
 #viewer:has(.geometry-handles[data-dragging]),
 #viewer:has(.geometry-handles[data-dragging]) canvas,
 .geometry-handles[data-dragging] [data-handle] { cursor: grabbing !important }
+@media (forced-colors: active) {
+  .geometry-handles .handle-value rect, .geometry-handles .handle-reference {
+    fill: Canvas;
+    stroke: CanvasText;
+  }
+  .geometry-handles .handle-value text,
+  .geometry-handles .handle-value :is(.handle-original,.handle-delta) { fill: CanvasText }
+  .geometry-handles :is(.handle-origin-tick,.handle-moving,.handle-line,.handle-ring) { stroke: CanvasText }
+  .geometry-handles .handle-contact { stroke: Highlight }
+}

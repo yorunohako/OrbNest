@@ -58,23 +58,20 @@ async function exercise(browser) {
     assert.match(await status.innerText(),pattern)
     assert.equal(await preview.textContent(),'')
   }
-  let copyName
   const save = async (button, extension) => {
-    // 首次确认另存后，即使撤销专项，后续保存也应指向 1.0 副本。
-    if (extension === '.orbp' && !copyName) {
+    // 浏览器下载不切换当前项目。旧项目每次保存都需确认另存副本。
+    if (extension === '.orbp') {
       await button.click()
-      button = $('#dialog[open]').filter({hasText:'另存 1.0 副本'}).getByRole('button',{name:'另存副本'})
+      button = $('#dialog[open]').filter({hasText:'另存 1.1 副本'}).getByRole('button',{name:'另存副本'})
     }
     const [download] = await Promise.all([page.waitForEvent('download'), button.click()])
     const name = download.suggestedFilename()
     assert.ok(name.toLowerCase().endsWith(extension))
     if (extension === '.orbp') {
       assert.notEqual(name,'fixture.orbp','专项保存不能覆盖旧项目')
-      if (!copyName) {
-        assert.match(name,/ - 1\.0\.orbp$/i)
-        copyName = name
-      }
-      assert.equal(name,copyName,'撤销后仍应保存到同一个 1.0 副本')
+      assert.match(name,/ - 1\.1\.orbp$/i)
+      assert.equal((await $('#name').getAttribute('title')).split(' · ')[0],'fixture.orbp')
+      assert.equal(await $('#saveState').innerText(),'未保存')
     }
     return fs.readFileSync(await download.path(),'utf8')
   }

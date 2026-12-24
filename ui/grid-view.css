@@ -28,6 +28,17 @@
   padding:22px; overflow-wrap:anywhere;
 }
 .grid-view .grid-empty strong { font-size:16px; font-weight:550 }
+.grid-view .grid-pending {
+  inset:10px 12px auto auto; grid-template-columns:minmax(0,1fr) auto;
+  gap:1px 12px; align-items:center; text-align:left; max-width:calc(100% - 24px);
+  padding:9px 12px; border:1px solid var(--grid-line); border-radius:12px;
+  background:rgba(250,250,249,.96); box-shadow:0 2px 10px #18191b0d;
+  font-variant-numeric:tabular-nums;
+}
+.grid-view .grid-pending strong { font-size:13px }
+.grid-view .grid-pending p { margin:0 }
+.grid-view .grid-pending button { grid-column:2; grid-row:1/4; font-size:12px; padding:6px 9px }
+.grid-view .grid-pending progress { width:100%; margin-top:2px }
 .grid-view .grid-empty p,.grid-view .grid-note,.grid-view .grid-controls,.grid-view .grid-details,
 .grid-view .grid-status { font-size:12px; color:var(--grid-muted); line-height:1.65 }
 .grid-view .grid-controls { border-top:1px solid var(--grid-line); justify-content:space-between; padding:7px 13px }
@@ -39,12 +50,12 @@
 .grid-view .grid-settings legend { float:left; width:100%; font-weight:600; font-size:14px; padding:0; margin-bottom:17px }
 .grid-view .grid-settings:disabled { color:var(--grid-muted) }
 .grid-view .grid-settings label { display:block; margin:0; line-height:1.5; font-weight:500 }
-.grid-view [data-grid-label] { font-weight:inherit }
-.grid-view .grid-settings > label { clear:both; margin-top:16px }
-.grid-view .grid-settings :is(span,output) { float:right; color:var(--grid-muted); font-size:12px }
+.grid-view .grid-settings > :is(label,.grid-field) { clear:both; margin-top:16px }
+.grid-view [data-grid-potential] span { float:right; color:var(--grid-muted); font-size:12px }
+.grid-view .grid-field .fine-row { margin-top:5px }
 .grid-view .grid-settings input { accent-color:#333538 }
-.grid-view .grid-settings input[type=number] { display:block; width:100%; font-size:13px; padding:7px 8px; margin-top:5px }
-.grid-view .grid-settings input[type=range] { display:block; width:100%; margin:10px 0 0; padding:0; height:14px }
+.grid-view .grid-settings input[type=number] { display:block; width:100%; font-size:13px; padding:7px 8px }
+.grid-view [data-grid-range] { margin-top:5px }
 .grid-view .grid-settings input[type=checkbox] { width:14px; height:14px; padding:0; margin:0 7px 0 0; vertical-align:-2px }
 .grid-view .grid-phase { margin-top:16px; gap:22px }
 .grid-view .grid-phase input[data-grid-pos] { accent-color:#276dd2 }

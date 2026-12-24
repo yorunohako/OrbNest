@@ -20,12 +20,13 @@ const log = [
 function versions() {
   const lock = require('../package-lock.json')
   const native = file => fs.readFileSync(path.join(root, 'src-tauri', file), 'utf8')
-  for (const p of [tauri, require('../package.json'), lock, lock.packages['']]) assert.equal(p.version, '1.0.0')
+  for (const p of [tauri, require('../package.json'), lock, lock.packages['']]) assert.equal(p.version, '1.1.0')
   for (const file of ['Cargo.toml','Cargo.lock']) {
-    assert.match(native(file), /^name = "orbnest"\r?\nversion = "1\.0\.0"$/m, file)
+    assert.match(native(file), /^name = "orbnest"\r?\nversion = "1\.1\.0"$/m, file)
   }
   assert.equal(tauri.identifier, 'app.orbnest.desktop.v1')
-  assert.equal(tauri.app.windows[0].title, 'OrbNest 1.0.0')
+  assert.equal(tauri.productName, 'OrbNest')
+  assert.equal(tauri.app.windows[0].title, 'OrbNest 1.1.0')
   assert.match(tauri.app.security.csp, /(?:^|;)\s*worker-src 'self'\s*(?:;|$)/)
   assert.equal(native('src/native_jobs.rs').match(/const PRODUCT: &str = "([^"]+)"/)?.[1], tauri.identifier)
 }
@@ -479,6 +480,19 @@ async function workflow(page, qa) {
   await page.locator('#rFile:enabled').waitFor()
   assert.match(await page.locator('#rFile').textContent(), /synthetic\.log/)
   await click('[data-page=results]')
+  await click('.r-remove')
+  await page.keyboard.press('Escape')
+  await page.locator('.r-delete-dialog').waitFor({state:'detached'})
+  assert.equal((await project()).records[0].id,record.id)
+  await click('.r-remove')
+  // Confirm and inspect on the same turn, before an unrelated close-event task.
+  const afterClick=await page.evaluate(async()=>{
+    document.querySelector('.r-delete-dialog .r-destructive').click()
+    await Promise.resolve()
+    return __workbenchTest.getProject().records.length
+  })
+  assert.equal(afterClick,0)
+  await page.keyboard.press('Control+z')
   await click('.r-remove')
   await click('.r-delete-dialog .r-destructive')
   assert.equal((await project()).records.length,0)

@@ -1,0 +1,55 @@
+.fine-field {
+  display:block; min-width:0; max-width:100%; font-variant-numeric:tabular-nums;
+}
+.fine-field [hidden], .fine-field:has(> .fine-row[hidden]), .fine-field .fine-note:empty { display:none!important }
+.fine-field .fine-row { display:flex; align-items:center; min-width:0; gap:5px }
+.fine-field .fine-row > input { min-width:0; flex:1; font-variant-numeric:tabular-nums }
+.fine-field .fine-row > small { flex:none; color:var(--muted); font-size:12px; font-weight:400 }
+.fine-field .fine-row > input[type=number]::-webkit-inner-spin-button { appearance:none }
+.fine-field .fine-row > button.fine-toggle, #builder .fine-row > button.fine-toggle {
+  display:inline-grid; place-items:center; flex:none; width:23px; height:26px; min-width:0;
+  border:0; padding:0; margin:0; border-radius:6px; background:none; color:var(--muted);
+}
+.fine-field .fine-row > button.fine-toggle:enabled:hover,
+.fine-field .fine-row > button.fine-toggle[aria-expanded=true] { background:#1b1b1c0c; color:var(--ink) }
+.fine-toggle::before {
+  content:""; display:block; width:6px; height:6px; border:solid currentColor;
+  border-width:0 1.5px 1.5px 0; transform:translateY(-2px) rotate(45deg);
+}
+.fine-toggle[aria-expanded=true]::before { transform:translateY(2px) rotate(225deg) }
+.fine-field .fine-track { display:block; margin:3px 0; min-width:0; color:var(--muted); font-weight:400 }
+.fine-field .fine-track input[type=range], #builder .fine-track input[type=range] {
+  --fine-color:var(--ink,#292a2d); --fine-rest:#dcdddf;
+  display:block; width:100%; max-width:100%; min-width:0; height:23px;
+  margin:0; padding:0; background:none; border:0; border-radius:5px; box-shadow:none;
+  appearance:none; accent-color:var(--fine-color); cursor:pointer; touch-action:none; direction:ltr;
+}
+.fine-track input::-webkit-slider-runnable-track {
+  height:3px; border-radius:4px;
+  background:linear-gradient(to right,var(--fine-color) var(--fine-progress),var(--fine-rest) var(--fine-progress));
+}
+.fine-track input::-webkit-slider-thumb {
+  appearance:none; width:14px; height:14px; margin-top:-5.5px; border:1px solid #fff;
+  box-shadow:0 1px 3px #17171733; border-radius:50%; background:var(--fine-color);
+}
+.fine-track input:focus-visible { outline:2px solid currentColor; outline-offset:1px }
+.fine-track .fine-ends { display:flex; flex-wrap:wrap; justify-content:space-between; gap:1px 4px; font-size:11px }
+.fine-track .fine-ends > span { overflow-wrap:anywhere }
+.fine-ends > :last-child { margin-left:auto }
+.fine-note { display:block; font-size:12px; color:#8a4a27; line-height:1.5; white-space:normal; overflow-wrap:anywhere }
+.input-panel .param-fields > label { align-content:start }
+.input-panel .entry.fine-row { padding-inline:7px 3px; gap:3px }
+.input-panel .entry.fine-row small { margin:0 }
+.methods .ml-values:has(> .fine-field) { align-items:flex-start }
+.methods .ml-values > .fine-field { flex:1 1 250px }
+.methods .ml-number.fine-row { margin:0 }
+.methods .ml-number.fine-row > input { width:0; min-width:64px }
+.spec-form .fine-field { margin-top:5px }
+@media (prefers-reduced-motion:no-preference) {
+  .fine-toggle::before { transition:transform .15s ease }
+}
+@media (forced-colors:active) {
+  .fine-track input::-webkit-slider-runnable-track { background:CanvasText; forced-color-adjust:none }
+  .fine-track input::-webkit-slider-thumb { background:Highlight; border-color:Canvas; forced-color-adjust:none }
+  .fine-toggle:focus-visible { outline:2px solid Highlight }
+}

@@ -1,4 +1,5 @@
 import { isComposite, isOniom, requiresBasis, routeTokens, supportsStable } from './gjf.mjs'
+import { thermalSlider } from './fine-slider.mjs'
 export { isComposite, supportsStable }
 
 // Values are Gaussian route spellings. Labels, aliases and translations are search-only.
@@ -146,7 +147,8 @@ options(freq,'拉曼强度','Freq','Raman NoRaman')
 for (const [label, value] of [['振动圆二色谱','VCD'],['拉曼光学活性','ROA'],['非谐性','Anharmonic'],['受阻转子','HinderedRotor'],
   ['振转耦合','VibRot'],['内坐标振型','InternalModes'],['保存简正振型','SaveNormalModes'],
   ['高精度振型','HPModes'],['同位素与热化学附加段','ReadIsotopes']]) options(freq,label,'Freq',value)
-numbers(freq,'热化学条件','',[['Temperature','温度 K',298.15],['Pressure','压力 atm',1],['Scale','频率缩放',1]])
+numbers(freq,'热化学条件','',[['Temperature','温度 K',298.15],['Pressure','压力 atm',1],['Scale','频率缩放',1]],
+  '拖动微调后松手写入下方关键词。直接输入后按回车，或点击参数名。')
 for (const model of ['TD','TDA']) {
   numbers(freq,model === 'TD' ? '含时激发态 TD-DFT' : 'Tamm–Dancoff 近似',model,[['NStates','激发态数',10],['Root','目标态',1],['Conver','收敛指数',6]])
   options(freq,'闭壳层激发自旋',model,[['Singlets','单重态'],['Triplets','三重态'],['50-50','两类自旋']])
@@ -491,6 +493,7 @@ export function openMethods({ method = '', basis = '', route = '', search = '', 
     status.scrollTop = 0
   }
   const items = new Map()
+  const sliders = new Map(), pendingNumbers = new Map()
   let activeSpace, electric
   function sync() {
     const draft = read()
@@ -524,10 +527,11 @@ export function openMethods({ method = '', basis = '', route = '', search = '', 
       button.disabled = item.kind === 'basis' && basisBox.disabled
       if (item.kind === 'cas' || item.kind === 'field') continue
       if (item.kind === 'number') {
-        const input = button.previousElementSibling
+        const input = button.parentElement.querySelector('input')
         const current = item.keyword ? opts.find(o => key(o) === key(item.value)) : token?.text
         input.placeholder = String(item.example)
-        input.value = current?.split('=')[1]?.trim() ?? ''
+        input.value = pendingNumbers.get(item) ?? current?.split('=')[1]?.trim() ?? ''
+        sliders.get(item)?.refresh()
         button.classList.toggle('ml-set',Boolean(current))
         continue
       }
@@ -536,6 +540,10 @@ export function openMethods({ method = '', basis = '', route = '', search = '', 
         item.kind === 'task' ? task === item.value :
         item.keyword ? opts.some(o => compact(o) === compact(item.value)) : token && compact(token.text) === compact(item.value)
       button.setAttribute('aria-pressed',String(!!selected))
+    }
+    if (pendingNumbers.size) {
+      apply.disabled = true
+      show('请先写入未确认的数值，或点击「还原」。' + [...pendingNumbers.keys()].map(item => item.code).join('、'))
     }
   }
   function updateBasis() {
@@ -546,6 +554,7 @@ export function openMethods({ method = '', basis = '', route = '', search = '', 
     basisBox.placeholder = free ? '无需基组' : '输入基组'
   }
   function reset() {
+    pendingNumbers.clear()
     methodBox.value = method
     basisBox.disabled = false
     basisBox.value = lastBasis = basis
@@ -605,6 +614,8 @@ export function openMethods({ method = '', basis = '', route = '', search = '', 
   }
   function render() {
     const query = searchable(filter.value)
+    for (const slider of sliders.values()) slider.destroy()
+    sliders.clear()
     items.clear()
     activeSpace = electric = null
     list.replaceChildren()
@@ -634,11 +645,13 @@ export function openMethods({ method = '', basis = '', route = '', search = '', 
         }
         let number
         if (item.kind === 'number') {
-          const field = element('label',item.label,'ml-number')
+          const thermal = numbersOnly.has(key(item.value))
+          const field = element(thermal ? 'div' : 'label',thermal ? item.label.split(' ')[0] : item.label,'ml-number')
           number = element('input')
           number.inputMode = 'decimal'
           number.setAttribute('aria-label', item.label)
           number.addEventListener('input',() => {
+            pendingNumbers.set(item,number.value)
             apply.disabled = true
             show('按回车或点击 ' + item.value + ' 写入当前数值。')
           })
@@ -647,6 +660,12 @@ export function openMethods({ method = '', basis = '', route = '', search = '', 
           number.addEventListener('keydown',e => { if (e.key === 'Enter') { e.preventDefault(); button.click() } })
           field.append(number,button)
           buttons.append(field)
+          if (thermal) sliders.set(item,thermalSlider(number,key(item.value),{
+            row:field,
+            fallback:() => pendingNumbers.has(item) ? undefined : item.example,
+            validate:value => validateNumber(item,value.trim()),
+            onCommit:() => button.click(),
+          }))
         } else {
           if (item.label) button.append(element('span',item.label))
           button.append(element('code',item.value.replace(/^Solvent=/,'')))
@@ -657,6 +676,7 @@ export function openMethods({ method = '', basis = '', route = '', search = '', 
             if (item.kind === 'method') { methodBox.value = item.value; updateBasis() }
             else if (item.kind === 'basis') basisBox.value = item.value
             else routeBox.value = choose(routeBox.value,row,item,number && (number.value.trim() || number.placeholder))
+            pendingNumbers.delete(item)
             sync()
           } catch (e) { show(e.message,true) }
         })

@@ -48,7 +48,7 @@ async function run() {
     await page.addInitScript(({input,log,exe,root,id,output}) => {
       const calls = window.mockCalls = []
       let configured = false
-      const jobs = [{id:'job-earlier',name:'较早的模拟任务',project:'prior',stepId:'other',
+      const jobs = window.mockJobs = [{id:'job-earlier',name:'较早的模拟任务',project:'prior',stepId:'other',
         status:'failed',created:1749999990000,finished:1749999998000,message:'模拟错误结束'}]
       window.__TAURI__ = {core:{invoke:async (command, args) => {
         calls.push({command, args:structuredClone(args)})
@@ -132,6 +132,23 @@ async function run() {
     await evidence.waitFor()
     assert.match(await evidence.innerText(), /第 5 行[\s\S]*SCF Done: E\(RHF\) = -74\.96231234/)
     assert.equal(await $('.r-evidence .r-path').innerText(), output)
+    // A job result can outlive the task page. Its action is a real navigation
+    // request, subject to exactly the same unsaved-review and parameter guards.
+    await page.evaluate(()=>mockJobs.push({...mockJobs[0],id:'job-late',name:'延迟失败的模拟任务',status:'failed'}))
+    await $('[data-page=jobs]').click()
+    await $('.jobs-list button').filter({hasText:'延迟失败的模拟任务'}).waitFor()
+    await $('[data-page=results]').click()
+    const review=page.getByLabel('复核说明')
+    await review.fill('不要丢失本次复核')
+    await $('#islandAction').filter({hasText:'查看'}).click()
+    await $('#toast').filter({hasText:'未提交的复核'}).waitFor()
+    assert.equal(await review.inputValue(),'不要丢失本次复核')
+    assert.ok(await $('[data-page=results].active').count())
+    await page.getByText('重置复核编辑',{exact:true}).click()
+    await $('#islandBody').click()
+    await $('#islandDetails article').filter({hasText:'延迟失败的模拟任务'}).getByRole('button',{name:'查看'}).click()
+    await $('[data-page=jobs].active').waitFor()
+    await $('.jobs-inspector [data-name]').filter({hasText:'延迟失败的模拟任务'}).waitFor()
     assert.deepEqual(await calls('job_log_preview'), [{id}])
     assert.deepEqual(await calls('job_read'), [{id,kind:'log'}])
     assert.deepEqual(errors, [])

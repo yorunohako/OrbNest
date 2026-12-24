@@ -1,4 +1,5 @@
 import { readResult } from './results.mjs'
+import { exportFile } from './file-feedback.mjs'
 
 const types = new Map([
   ['project', ['orbp']],
@@ -110,6 +111,19 @@ export async function openFiles(kind, multiple = false) {
   return results.map(({name,path,text})=>({name,path,text}))
 }
 
+function download(name,blob) {
+  const a = document.createElement('a')
+  a.download = name
+  const url = URL.createObjectURL(blob)
+  try {
+    a.href = url
+    a.click()
+    return name
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+}
+
 export async function saveText(name, text, path = null, newOnly = false) {
   const ext = extension(name)
   if (!['orbp','gjf','csv','sdf','mol','xyz'].includes(ext) || /[\\/:*?"<>|\x00-\x1F]/.test(name)) {
@@ -123,15 +137,14 @@ export async function saveText(name, text, path = null, newOnly = false) {
   }
   if (typeof text !== 'string') throw new Error('只能保存文本')
   const invoke = native()
-  if (invoke) return invoke('save_text', newOnly ? {name, text, path, newOnly} : {name, text, path})
-  const blob = new Blob([text], {type:'text/plain;charset=utf-8'})
-  if (blob.size > maxFileSize) throw new Error('单个文件超过 64 MB')
-  const a = document.createElement('a')
-  a.href = URL.createObjectURL(blob)
-  a.download = path || name
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
-  return path || name
+  function write() {
+    if (invoke) return invoke('save_text', newOnly ? {name, text, path, newOnly} : {name, text, path})
+    const blob = new Blob([text], {type:'text/plain;charset=utf-8'})
+    if (blob.size > maxFileSize) throw new Error('单个文件超过 64 MB')
+    return download(path || name,blob)
+  }
+  // 项目的保存、另存和最近项目列表由 app 按实际切换结果统一反馈。
+  return ext === 'orbp' ? write() : exportFile(name,!!invoke,write)
 }
 
 export async function recentFiles() {
@@ -199,16 +212,12 @@ export async function matchLogs(records) {
 export async function saveImage(name,canvas) {
   if (typeof name !== 'string' || !/\.png$/i.test(name) || /[\\/:*?"<>|\x00-\x1f]/.test(name))
     throw new Error('请指定单个 PNG 文件名。')
-  const blob = await new Promise(resolve=>canvas.toBlob(resolve,'image/png'))
-  if (!blob || blob.size > 16*1024**2) throw new Error('无法生成图片或图片超过 16 MB。')
   const invoke = native()
-  if (invoke) return invoke('save_png',await blob.arrayBuffer())
-  const a = document.createElement('a')
-  a.download = name
-  a.href = URL.createObjectURL(blob)
-  a.click()
-  setTimeout(()=>URL.revokeObjectURL(a.href),1000)
-  return name
+  return exportFile(name,!!invoke,async () => {
+    const blob = await new Promise(resolve=>canvas.toBlob(resolve,'image/png'))
+    if (!blob?.size || blob.size > 16*1024**2) throw new Error('无法生成图片或图片超过 16 MB。')
+    return invoke ? invoke('save_png',await blob.arrayBuffer()) : download(name,blob)
+  })
 }
 
 export async function checkSources(records) {

@@ -1,4 +1,6 @@
 import { editMolecule, measureGeometry } from './builder-core.mjs'
+import { atomLabels } from './molecule.mjs'
+import { dragOverlaps } from './structure-check.mjs'
 
 const rad = Math.PI / 180
 const clamp = (v,lo,hi) => Math.max(lo,Math.min(hi,v))
@@ -6,6 +8,11 @@ const wrap = a => a - 360 * Math.floor((a + 180) / 360)
 const kinds = [,, 'distance','angle','dihedral']
 const names = [,, '键长','键角','二面角']
 const format = (n,v) => n === 2 ? v.toFixed(3) + ' Å' : v.toFixed(2) + '°'
+function signed(n,v) {
+  const magnitude = format(n,Math.abs(v))
+  if (magnitude === format(n,0)) return magnitude
+  return (v < 0 ? '−' : '+') + magnitude
+}
 const same = (a,b) => a.length === b.length && a.every((v,i) => v === b[i])
 const sub = (a,b) => ({x:a.x-b.x, y:a.y-b.y, z:a.z-b.z})
 const add = (a,b,t) => ({x:a.x+t*b.x, y:a.y+t*b.y, z:a.z+t*b.z})
@@ -20,17 +27,24 @@ const path = points => 'M' + points.map(p => p.x + ' ' + p.y).join('L')
 const span = (a,b) => Math.hypot(a.x-b.x,a.y-b.y)
 const along = (p,u,t) => ({x:p.x+u.x*t, y:p.y+u.y*t})
 
-function placeLabel(shape,points,host) {
-  const candidates = shape.labels.map(p => ({
-    x:clamp(p.x,47,host.clientWidth-47), y:clamp(p.y,16,host.clientHeight-16)
-  }))
-  return candidates.find(({x,y}) => {
-    const overlaps = p => Math.hypot(Math.max(0,Math.abs(x-p.x)-43),
-      Math.max(0,Math.abs(y-p.y)-12)) < (p.r ?? 8)+4
-    if (overlaps(shape.knob)) return false
+function placeLabel(shape,points,host,halfWidth,halfHeight,gesture) {
+  const dx = halfWidth+4, dy = halfHeight+4
+  const right = host.clientWidth-dx, bottom = host.clientHeight-dy-(gesture?.pairs?.length ? 36 : 0)
+  const candidates = [gesture?.label,...shape.labels,
+    {x:shape.knob.x,y:shape.knob.y-dy-26},{x:shape.knob.x,y:shape.knob.y+dy+26},
+    {x:shape.knob.x-dx-26,y:shape.knob.y},{x:shape.knob.x+dx+26,y:shape.knob.y},
+    {x:dx,y:dy},{x:right,y:dy},{x:dx,y:bottom},{x:right,y:bottom}
+  ].filter(Boolean).map(p => ({x:clamp(p.x,dx,right),y:clamp(p.y,dy,bottom)}))
+  let fallback
+  const free = candidates.find(({x,y}) => {
+    const overlaps = p => Math.hypot(Math.max(0,Math.abs(x-p.x)-halfWidth),
+      Math.max(0,Math.abs(y-p.y)-halfHeight)) < (p.r ?? 8)+4
+    if (overlaps(shape.knob) || gesture && (overlaps(gesture.reference) || overlaps(gesture.scale.shape.knob))) return false
+    fallback ??= {x,y}
     for (const p of points.values()) if (overlaps(p)) return false
     return true
-  }) ?? candidates[0]
+  })
+  return free ?? fallback ?? candidates[0]
 }
 
 function ruler(view,[a,b],[p,q],value) {
@@ -48,9 +62,14 @@ function ruler(view,[a,b],[p,q],value) {
   const ratio = flat ? 1 : span(mid,p) / span(mid,q)
   const step = flat ? norm(sub(view.unproject(q.x+1,q.y,q.z),b)) : 0
   const gap = 20 + 32*Math.abs(normal.x)
-  return {
-    line:path([start,end]), knob:end,
+  const guide = {
     labels:[gap,-32-gap,gap+36,-68-gap].map(offset => along(middle,normal,offset)),
+    // Keep the original scale even when a shortened bond becomes almost end-on.
+    read(distance,projected) {
+      const knob = flat ? along(end,u,(distance-value)/step) : along(projected,normal,16)
+      return {...guide,line:path([start,knob]),knob,
+        tick:path([along(knob,normal,-11),along(knob,normal,11)])}
+    },
     drag(from,to) {
       const delta = (to.x-from.x)*u.x + (to.y-from.y)*u.y
       if (flat) return value + delta*step
@@ -59,6 +78,7 @@ function ruler(view,[a,b],[p,q],value) {
       return value * t / divisor
     }
   }
+  return guide.read(value,q)
 }
 
 // The angular scale lies in the bond plane, or normal to the central
@@ -103,13 +123,17 @@ function dial(view,[a,b,c,d],[p,q,r],value) {
     // Keep the same plane, angular origin and radius from press to release.
     read(degrees) {
       const line = d ? arc(degrees-16,degrees+16) : arc(0,degrees)
-      return {...scaleGuide,line,knob:at(degrees)}
+      const knob = at(degrees)
+      const size = span(o,knob) || 1
+      const ray = {x:(knob.x-o.x)/size,y:(knob.y-o.y)/size}
+      return {...scaleGuide,line,knob,tick:path([along(knob,ray,-11),along(knob,ray,11)])}
     },
     drag(from,to,last) {
       const before = angle(from), after = angle(to)
       if (before == null || after == null) return last
       const next = last + wrap(after-before)
-      return d ? wrap(next) : clamp(next,.01,180)
+      // Accumulate the signed path through ±180°. Wrap only the value sent to the editor.
+      return d ? next : clamp(next,.01,180)
     }
   }
   return scaleGuide.read(value)
@@ -133,10 +157,17 @@ export function mountHandles(host,ctx) {
   const title = svg('title')
   hit.append(title)
   const label = svg('g',{class:'handle-value'})
+  const box = svg('rect',{rx:8})
   const text = svg('text',{y:4,'text-anchor':'middle'})
-  label.append(svg('rect',{x:-43,y:-12,width:86,height:24,rx:8}),text)
+  const original = svg('text',{class:'handle-original',y:-15,'text-anchor':'middle'})
+  const change = svg('text',{class:'handle-delta',y:23,'text-anchor':'middle'})
+  label.append(box,original,text,change)
+  const warning = svg('g',{class:'handle-value handle-warning',role:'img'})
+  const warningBox = svg('rect',{y:-13,height:26,rx:9})
+  const warningText = svg('text',{y:4,'text-anchor':'middle'})
+  warning.append(warningBox,warningText)
   guide.append(track,ring,line,knob,hit,label)
-  root.append(marks,guide)
+  root.append(marks,guide,warning)
   host.append(root)
   const events = new AbortController()
   const options = {signal:events.signal,capture:true}
@@ -155,13 +186,50 @@ export function mountHandles(host,ctx) {
     }
     return same(getSelection(),g.selection) && same(camera(),g.camera)
   }
+  function contactMessage(g,compact = false) {
+    const pairs = g.pairs
+    const {ids,distance} = pairs.reduce((a,b) => a.distance < b.distance ? a : b)
+    const labels = ids.map(id => g.labels.get(id))
+    const count = pairs.length > 1 ? ' ' + (pairs.length === 100 ? '≥' : '') + pairs.length + ' 对' : ''
+    const detail = labels.map(name => compact && name.length > 7 ? name.slice(0,3)+'…'+name.slice(-3) : name)
+    return '新增碰撞' + count + ' · ' + detail.join('–') + '  ' + format(2,distance)
+  }
+  function addContacts(g,points,badges) {
+    const pairs = g.pairs
+    const marked = new Set()
+    for (const {ids} of pairs) {
+      const [a,b] = ids.map(id => points.get(id))
+      if (!a || !b) continue
+      badges.push(svg('path',{class:'handle-contact',d:path([a,b])}))
+      for (const p of [a,b]) if (!marked.has(p)) {
+        marked.add(p)
+        badges.push(svg('circle',{class:'handle-contact',cx:p.x,cy:p.y,r:Math.max(9,p.r+3)}))
+      }
+    }
+    const full = contactMessage(g)
+    const message = full.length * 8 + 42 > host.clientWidth ? contactMessage(g,true) : full
+    const width = Math.min(host.clientWidth-10,Math.max(188,34+8*message.length))
+    set(warningBox,{x:-width/2,width})
+    set(warning,{'aria-label':full,transform:'translate('+host.clientWidth/2+' '+(host.clientHeight-21)+')'})
+    warningText.textContent = message
+    warning.style.display = ''
+  }
   function refresh() {
     if (events.signal.aborted) return
     if (gesture && !current(gesture)) return cancel()
     control = undefined
     const active = editable()
     root.style.display = active ? '' : 'none'
-    if (!active) return
+    if (!gesture?.pairs?.length) {
+      warning.style.display = 'none'
+      warning.removeAttribute('aria-label')
+      warningText.textContent = ''
+    }
+    if (!active) {
+      marks.replaceChildren()
+      hit.removeAttribute('data-handle')
+      return
+    }
     const points = new Map(view.projectAtoms().map(p => [p.id,p]))
     const badges = []
     for (const id of getLocks()) {
@@ -176,6 +244,12 @@ export function mountHandles(host,ctx) {
       const p = points.get(id)
       if (p) badges.push(svg('circle',{class:'handle-moving',cx:p.x,cy:p.y,r:Math.max(8,p.r+5)}))
     }
+    if (gesture && (gesture.scale || gesture.moved)) {
+      const {reference,scale} = gesture
+      if (scale) badges.push(svg('path',{class:'handle-origin-tick',d:scale.shape.tick}))
+      badges.push(svg('circle',{class:'handle-reference',cx:reference.x,cy:reference.y,r:5}))
+    }
+    if (gesture?.pairs?.length) addContacts(gesture,points,badges)
     marks.replaceChildren(...badges)
     const ids = getSelection(), n = ids.length
     const mol = gesture?.preview || active
@@ -189,32 +263,41 @@ export function mountHandles(host,ctx) {
     let value, error
     try { value = measureGeometry(mol,ids) }
     catch (err) { value = 0; error = err.message }
-    const shape = n === 2 ? ruler(view,atoms,projected,value)
-      : gesture?.scale.shape.read(value) ?? dial(view,atoms,projected,value)
-    control = {ids,value,error,shape}
-    const {x,y} = placeLabel(shape,points,host)
+    const shape = gesture?.scale.shape.read(value,projected[1]) ??
+      (n === 2 ? ruler(view,atoms,projected,value) : dial(view,atoms,projected,value))
+    control = {ids,value,error,shape,reference:projected.at(-1)}
+    const editing = !!gesture?.scale
+    const originalText = editing ? '原值  ' + format(n,gesture.scale.value) : ''
+    const changeText = editing ? '变化  ' + signed(n,gesture.delta) : ''
+    const currentText = error ? '未定义' : (editing ? '当前  ' : '') + format(n,value)
+    const width = editing ? 116 : 86, height = editing ? 66 : 24
+    const {x,y} = placeLabel(shape,points,host,width/2,height/2,gesture)
+    if (editing) gesture.label = {x,y}
     guide.style.display = ''
     set(track,{d:shape.ring || shape.line})
     set(ring,{d:shape.ring || ''})
     set(line,{d:shape.line})
     set(knob,{cx:shape.knob.x,cy:shape.knob.y})
     set(hit,{d:shape.ring || shape.line,'data-handle':kinds[n],'aria-label':names[n],
-      'aria-valuenow':value,'aria-valuetext':error || format(n,value),
+      'aria-valuenow':value,'aria-valuetext':error || [originalText,currentText,changeText].filter(Boolean).join('，'),
       'aria-valuemin':n === 4 ? -180 : 0, 'aria-disabled':!!error})
     if (n > 2) hit.setAttribute('aria-valuemax',180)
     else hit.removeAttribute('aria-valuemax')
     title.textContent = error || '拖动调整' + names[n] + '，方向键微调，Esc 取消'
     set(label,{transform:'translate('+x+' '+y+')'})
-    text.textContent = error ? '未定义' : format(n,value)
+    set(box,{x:-width/2,y:-height/2,width,height})
+    original.textContent = originalText
+    text.textContent = currentText
+    change.textContent = changeText
   }
-  function local(e) {
-    const rect = host.getBoundingClientRect()
+  function local(e,rect = host.getBoundingClientRect()) {
     return {x:e.clientX-rect.left,y:e.clientY-rect.top}
   }
   function cancel() {
     const g = gesture
     if (!g) return
     gesture = undefined
+    if (g.frame != null) win.cancelAnimationFrame(g.frame)
     root.removeAttribute('data-dragging')
     if (host.hasPointerCapture(g.pointer)) host.releasePointerCapture(g.pointer)
     if (g.preview) view.previewMolecule(null)
@@ -229,11 +312,47 @@ export function mountHandles(host,ctx) {
     g.moving = next.atoms.filter((a,i) => norm(sub(a,g.step.mol.atoms[i])) > 1e-9).map(a => a.id)
     return next
   }
-  function preview(g,op) {
+  function assess(g,op) {
     const next = candidate(g,op)
     g.op = g.moving.length ? op : null
+    g.pairs = g.op ? dragOverlaps(g.step.mol,next,g.moving) : []
+    if (g.pairs.length && !g.labels) g.labels = atomLabels(g.step.mol,ctx.getOriginMol?.())
+    return next
+  }
+  function commit(g) {
+    if (!g.op) return
+    runEdit(g.op)
+    if (g.pairs.length) notify(contactMessage(g) + '。请检查结构。')
+  }
+  function evaluate(g,showPreview) {
+    const {atom,scale,start,last} = g
+    let op
+    if (atom) {
+      const p = view.unproject(atom.x + last.x-start.x,atom.y + last.y-start.y,atom.z)
+      op = {type:'position',ids:[atom.id],position:[p.x,p.y,p.z]}
+    } else {
+      const n = scale.ids.length
+      const value = n === 2 ? scale.shape.drag(start,last) : g.value
+      op = {type:'geometry',ids:scale.ids,value:n === 4 ? wrap(value) : value}
+      g.delta = value-scale.value
+    }
+    const next = assess(g,op)
+    if (!showPreview) return
+    const hadPreview = !!g.preview
     g.preview = g.op ? next : null
-    view.previewMolecule(g.preview)
+    if (hadPreview || g.preview) view.previewMolecule(g.preview)
+    else refresh()
+  }
+  function schedule(g) {
+    if (g.frame != null) return
+    g.frame = win.requestAnimationFrame(() => {
+      if (gesture !== g) return
+      g.frame = null
+      try {
+        if (!current(g)) return cancel()
+        evaluate(g,true)
+      } catch (err) { fail(err) }
+    })
   }
   function start(e) {
     if (!editable() || e.button !== 0 || e.isPrimary === false || gesture) return
@@ -251,7 +370,8 @@ export function mountHandles(host,ctx) {
       e.target.focus({preventScroll:true})
       host.setPointerCapture(e.pointerId)
       gesture = {pointer:e.pointerId,step:getStep(),selection:[...getSelection()],locks:[...getLocks()],
-        atom,scale,camera:camera(),start:point,last:point,value:scale?.value,
+        atom,scale,reference:scale ? scale.reference : atom,camera:camera(),start:point,last:point,
+        value:scale?.value,delta:0,
         mode:e.altKey?'remove':e.ctrlKey||e.metaKey?'toggle':e.shiftKey?'add':'replace'}
       if (scale) {
         // Let the geometry editor identify the moving branch and reject
@@ -264,31 +384,43 @@ export function mountHandles(host,ctx) {
       refresh()
     } catch (err) { fail(err) }
   }
+  function sample(g,point) {
+    if (point.x < 0 || point.x >= host.clientWidth || point.y < 0 || point.y >= host.clientHeight) {
+      cancel()
+      return false
+    }
+    if (!g.moved && span(point,g.start) < (g.scale ? 1 : 3)) return false
+    if (!span(point,g.last)) return false
+    g.moved = true
+    if (g.scale && g.scale.ids.length > 2) g.value = g.scale.shape.drag(g.last,point,g.value)
+    g.last = point
+    return true
+  }
   function drag(e) {
     const g = gesture
     if (!g || e.pointerId !== g.pointer) return
     e.stopPropagation()
     try {
-      if (!current(g)) return cancel()
-      const end = local(e), {atom,scale,start} = g
-      if (e.type === 'pointerup' && (end.x < 0 || end.x >= host.clientWidth ||
-          end.y < 0 || end.y >= host.clientHeight)) return cancel()
-      if (span(end,start) >= 3) g.moved = true
-      if (g.moved && span(end,g.last)) {
-        if (atom) {
-          const p = view.unproject(atom.x + end.x-start.x,atom.y + end.y-start.y,atom.z)
-          preview(g,{type:'position',ids:[atom.id],position:[p.x,p.y,p.z]})
-        } else {
-          const from = scale.ids.length === 2 ? start : g.last
-          g.value = scale.shape.drag(from,end,g.value)
-          preview(g,{type:'geometry',ids:scale.ids,value:g.value})
-        }
-        g.last = end
+      // Every sample can leave the canvas. Dials also need intermediate angles.
+      // Projection of the full model and collision checks run only at display cadence.
+      const rect = host.getBoundingClientRect()
+      let changed = false
+      for (const point of e.getCoalescedEvents?.() ?? []) {
+        changed = sample(g,local(point,rect)) || changed
+        if (gesture !== g) return
       }
-      if (e.type !== 'pointerup' || gesture !== g) return
+      changed = sample(g,local(e,rect)) || changed
+      if (gesture !== g) return
+      if (e.type !== 'pointerup') {
+        if (changed) schedule(g)
+        return
+      }
+      if (!current(g)) return cancel()
+      if (changed || g.frame != null) evaluate(g,false)
       cancel()
-      if (g.op && current(g)) runEdit(g.op)
-      else if (!g.moved && atom && ctx.setSelection) {
+      if (g.op && current(g)) commit(g)
+      else if (!g.moved && g.atom && ctx.setSelection) {
+        const {atom} = g
         const ids = new Set(g.mode === 'replace' ? [] : g.selection)
         if (g.mode === 'remove' || (g.mode === 'toggle' && ids.has(atom.id))) ids.delete(atom.id)
         else ids.add(atom.id)
@@ -314,9 +446,9 @@ export function mountHandles(host,ctx) {
       if (error) throw new Error(error)
       const target = value + delta * (n === 2 ? .01 : 1) * (e.shiftKey ? 10 : 1)
       const op = {type:'geometry',ids,value:n === 4 ? wrap(target) : target}
-      const step = getStep()
-      editMolecule(step.mol,op,{locks:getLocks(),settings:step.settings})
-      runEdit(op)
+      const g = {step:getStep(),locks:getLocks()}
+      assess(g,op)
+      commit(g)
       refresh()
     } catch (err) { fail(err) }
   }
@@ -333,7 +465,7 @@ export function mountHandles(host,ctx) {
   win.addEventListener('keydown',key,options)
   const unsubscribe = view.subscribe(refresh)
   refresh()
-  return {refresh,destroy() {
+  return {refresh,cancel,destroy() {
     events.abort()
     unsubscribe()
     cancel()

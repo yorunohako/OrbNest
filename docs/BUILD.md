@@ -21,6 +21,7 @@ cargo fetch --locked --manifest-path src-tauri/Cargo.toml --target x86_64-pc-win
 ```powershell
 cargo test --release --locked --offline --manifest-path src-tauri/Cargo.toml
 npm ci --ignore-scripts
+$env:ORBNEST_BROWSER = '1'
 npm test
 npm run test:desktop-ui
 ```

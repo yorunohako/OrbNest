@@ -8,3 +8,18 @@
 #nav button.match { outline:1px solid #fffc; outline-offset:1px }
 .find:focus-within kbd { display:none }
 .handle:active::before { width:3px; left:2px; background:#888c92 }
+.pane-widths {
+  display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px 12px;
+  align-items:center; margin:14px 0 18px;
+}
+.pane-widths label { margin:0 }
+.pane-widths label small { font-weight:400 }
+.pane-widths button { justify-self:end }
+.pane-widths output {
+  grid-column:span 2; min-height:3.4em; font-size:12px; color:var(--muted);
+  line-height:1.7; white-space:pre-line;
+}
+@media (forced-colors:active) {
+  .handle::before { background:ButtonText }
+  .handle:is(:hover,:active,:focus-visible)::before { background:Highlight }
+}

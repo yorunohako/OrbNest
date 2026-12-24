@@ -85,7 +85,7 @@ function catalog(ctx) {
     try {
       const log = parsePathLog(file.text,info.name)
       if (!log.optimizations.length && !Object.keys(roles).some(key => accepts(log,key))) continue
-      const entry = {...info,log,index:entries.length}
+      const entry = {...info,log,file,index:entries.length}
       entries.push(entry)
       if (file.path === ctx.file?.path && file.text === ctx.file.text) current = entry
     } catch (error) { errors.push(info.name+' · '+error.message) }
@@ -97,6 +97,22 @@ function atomList(geometry,numbered=true) {
   if (!Array.isArray(geometry) || !geometry.length || geometry.some(a =>
     !Array.isArray(a) || !ELEMENTS[a[0]] || ![a[1],a[2],a[3]].every(Number.isFinite))) return []
   return geometry.map(([number,x,y,z],i) => ({id:numbered?i+1:null,element:ELEMENTS[number],x,y,z}))
+}
+
+// 每个连续片段共享同一个相机基准。间断点两侧仍保留真实帧，播放和跨帧测距
+// 到边界为止。用首帧对象标识片段，正放、倒放和跳转的结果一致。
+export function trajectorySections(frames,sourceOf=frame=>frame.source) {
+  let previous,first
+  return frames.map(frame=>{
+    if (!previous || sourceOf(previous)!==sourceOf(frame) || previous.segment!==frame.segment ||
+        previous.numbered===false || frame.numbered===false ||
+        !Number.isInteger(previous.index) || !Number.isInteger(frame.index) ||
+        Math.abs(previous.index-frame.index)!==1 ||
+        previous.geometry.length!==frame.geometry.length ||
+        frame.geometry.some(([z],i)=>z!==previous.geometry[i][0])) first=frame
+    previous=frame
+    return first
+  })
 }
 
 // 用归一化振型做可视化，幅度表示位移最大的原子的峰值，不推断实际热振幅。
@@ -475,13 +491,13 @@ export function mount(el,ctx) {
   const tracks={
     ts:entries.filter(e=>e.log.modes.length || e.log.kind==='ts' || /\bFreq\b/i.test(e.log.route))
       .map(e=>({log:e.log,index:e.index,segment:e.log.segment})),
-    opt:entries.flatMap(e=>e.log.optimizations.map(t=>({...t,log:e.log,index:e.index}))),
+    opt:entries.flatMap(e=>e.log.optimizations.map(t=>({...t,log:e.log,index:e.index,sections:trajectorySections(t.frames)}))),
   }
   const choices=Object.fromEntries(Object.entries(tracks).map(([k,items])=>
     [k,items.find(t=>t.log===current?.log) ?? items[0]]))
   let result,logs,points,mode,vibration,source,coords=[],atoms=[],picked=[],view,owner,reference
   let playing=false,raf=0,previous=0,colored=false
-  let ircFrames=[],plotPos=0
+  let ircFrames=[],ircSections=[],plotPos=0
   const cursor={ts:0,opt:0,irc:0}
   const cameras=new WeakMap()
   let preferred=current?.log.kind==='irc'?'irc':current?.log.modes.length?'ts':
@@ -489,7 +505,8 @@ export function mount(el,ctx) {
   const position=()=>cursor[source]
   const max=()=>source==='ts' ? (vibration?59:0) :
     Math.max(0,(source==='opt'?choices.opt?.frames.length:ircFrames.length)-1)
-  const ownerOf=p=>p?.numbered===false ? p : logs[p?.direction]
+  const fileOf=new Map(entries.map(e=>[e.log,e.file]))
+  const sectionAt=index=>source==='opt' ? choices.opt.sections[index] : ircSections[index]
   function onPick(i) {
     if (picked.includes(i)) picked=picked.filter(n => n!==i)
     else picked=picked.length === 2 ? [i] : [...picked,i]
@@ -559,7 +576,8 @@ export function mount(el,ctx) {
     const p=points[plotPos]
     const track=choices[source]
     const log=track?.log ?? logs[p?.direction]
-    const nextOwner=track ?? ownerOf(p)
+    const nextOwner=source==='ts' ? mode?.geometry ?? track :
+      source==='irc' && !p?.geometry.length ? p : sectionAt(position()) ?? track
     const progress=(position()+1)+' / '+(max()+1)
     $('position').value=String(position())
     $('position').setAttribute('aria-valuetext',progress)
@@ -600,28 +618,31 @@ export function mount(el,ctx) {
     const replace=!view || owner!==nextOwner
     if (replace || reset || !atoms.length || !reference) {
       picked=[]
-      const first=source==='irc'?ircFrames.find(f=>ownerOf(f)===nextOwner):null
-      const base=source==='ts' ? vibration?.atoms ?? atoms : source==='opt' ?
-        atomList(track.frames[0]?.geometry) : atomList(first?.geometry,first?.numbered)
+      const first=source==='ts' ? null : nextOwner
+      const base=source==='ts' ? vibration?.atoms ?? atoms : atomList(first?.geometry,first?.numbered)
       if (replace) {
         // 只在切换轨迹时绑定相机。以平衡结构或首帧取景，播放中的坐标不参与匹配。
         if (owner && view) cameras.set(owner,view.getCamera())
         owner=nextOwner
         view?.destroy()
-        const sameSource=base.length && log && log===current?.log && record?.segment===log.segment &&
-          record?.numbered!==false && (!ctx.mol?.atoms || (atoms.length===ctx.mol.atoms.length &&
-            atoms.every((a,i)=>a.element===ctx.mol.atoms[i].element)))
-        const bound=sameSource ? ctx.cameraFor?.(base) ?? {camera:ctx.camera,onCamera:ctx.onCamera} : {}
-        const pivot=bound.onCamera && moleculeFrame(base)
-        view=moleculeView($('model'),{atoms,frameAtoms:base,onPick,
-          camera:cameras.get(owner) ?? bound.camera,
+        const numbered=first?.numbered!==false
+        const afterGap=source==='opt' ? first!==track.frames[0] :
+          source==='irc' && first!==ircFrames.find(f=>logs[f.direction]===log)
+        const segment=afterGap ? 'gap-'+first.geometryLine :
+          record?.segment===log?.segment && !log?.linkIssue ? 'last' : record?.segment
+        const bound=base.length && log ? ctx.cameraFor?.(base,fileOf.get(log),{numbered,segment}) ??
+          (log===current?.log && numbered && segment==='last' ? {camera:ctx.camera,onCamera:ctx.onCamera} : {}) : {}
+        const pivot=bound.homeFrame ?? (bound.onCamera && moleculeFrame(base))
+        view=moleculeView($('model'),{atoms,frameAtoms:base,onPick,onView:bound.onView,homeFrame:bound.homeFrame,
+          camera:bound.camera?.x!=null ? bound.camera : cameras.get(owner) ?? bound.camera,
           onCamera:bound.onCamera && (camera=>{
-            // 当前帧转动可能移动支点。补偿这次移动的平移量仅适用于本轨迹。
+            // 当前帧转动可能移动支点。区分对外可同步部分和本轨迹完整相机。
             const {yaw,pitch,roll,x,y,z}=camera
-            bound.onCamera(x===pivot.x && y===pivot.y && z===pivot.z ? camera : {yaw,pitch,roll})
+            bound.onCamera(bound.homeFrame || (x===pivot.x && y===pivot.y && z===pivot.z) ? camera : {yaw,pitch,roll})
           })})
       }
-      setReference(atoms.length?base:[],source==='ts'?'平衡结构':source==='opt'?'首帧':first?roles[first.direction]+' 点 '+first.index:'')
+      setReference(atoms.length?base:[],source==='ts'?'平衡结构':source==='opt'?
+        (first===track.frames[0]?'首帧':'本段首帧') : first?roles[first.direction]+' 点 '+first.index:'')
     }
     renderAtoms()
   }
@@ -642,9 +663,9 @@ export function mount(el,ctx) {
     if (time-previous>=delay) {
       previous=time
       if (source!=='ts' && position()===max()) return pause()
-      if (source==='irc' && ownerOf(ircFrames[cursor.irc+1])!==owner) {
+      if (source!=='ts' && sectionAt(position()+1)!==owner) {
         pause()
-        $('notice').textContent='下一帧来自另一日志或缺少可核实的编号。点击「下一帧」单独查看，参考帧和测距会重置。'
+        $('notice').textContent='下一帧来自另一日志或编号不连续。点击「下一帧」单独查看，参考帧和测距会重置。'
         return
       }
       seek((position()+1)%(max()+1))
@@ -751,6 +772,7 @@ export function mount(el,ctx) {
     points=result.points.map((p,plotIndex)=>({...p,plotIndex}))
     ircFrames=points.filter((p,i)=>p.geometry.length && !(p.index===0 && points[i-1]?.index===0 &&
       logs.forward===logs.reverse && points[i-1].geometry===p.geometry))
+    ircSections=trajectorySections(ircFrames,p=>logs[p.direction])
     cursor.irc=0
     plotPos=ircFrames[0]?.plotIndex ?? 0
     if (previousTS!==logs.ts) {

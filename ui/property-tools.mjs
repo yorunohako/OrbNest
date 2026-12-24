@@ -1,5 +1,6 @@
 import { isComposite, routeWords, supportsStable as knownHfOrDft } from './gjf.mjs'
 import { ELEMENTS } from './molecule.mjs'
+import { thermalSlider } from './fine-slider.mjs'
 
 // Gaussian 16 Freq/ReadIsotopes：整数是质量数，带小数点则是显式质量。
 // 常见核素按各元素丰度最高者优先列出。未列出的元素不推测质量。
@@ -247,8 +248,15 @@ function dropdown(title,value,entries,update) {
 
 function mountIsotopes(el,ctx,state,changed) {
   const rows = massRows(ctx,state)
-  const grid = tag('div','spec-grid',input('温度 · K',state,'temperature',changed),
-    input('压力 · atm',state,'pressure',changed),input('缩放系数（可空）',state,'scale',changed))
+  const grid = tag('div','spec-grid')
+  for (const [key,label] of [['temperature','温度 · K'],['pressure','压力 · atm'],['scale','缩放系数（可空）']]) {
+    const field = input(label,state,key,changed)
+    field.firstChild.textContent = label.split(' · ')[0]
+    thermalSlider(field.querySelector('input'),key,{
+      validate:value => numeric(value,label), fallback:key === 'scale' ? 1 : undefined,
+    })
+    grid.append(field)
+  }
   const body = tag('tbody')
   const table = tag('table','',tag('thead','',tag('tr','',...['序号','原子','同位素'].map(t=>tag('th','',t)))),body)
   const draw = () => {

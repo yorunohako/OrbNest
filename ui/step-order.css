@@ -1,0 +1,67 @@
+/* The grip is a hint. The whole card, including the title button, accepts a drag. */
+#stepList .step:has(.step-grip) { cursor:grab; touch-action:none }
+#stepList .step:has(.step-grip) .entry { cursor:inherit }
+.step .step-grip { position:relative }
+.step .step-grip::after {
+  content:""; position:absolute; inset:100% -1px auto; height:19px
+}
+.step .step-grip::before {
+  content:""; position:absolute; left:calc(50% - 1px); top:calc(100% + 6px);
+  width:2px; height:2px; background:currentColor; border-radius:50%;
+  box-shadow:-5px 0,5px 0,-5px 5px,0 5px,5px 5px; color:#86898e; opacity:.72
+}
+.step:hover .step-grip::before { opacity:1; color:#282b30 }
+.step .entry:has(.step-grip):active { transform:none }
+.step .reorder {
+  flex:none; margin-block:-4px; position:relative; border-radius:8px; cursor:default;
+  background:linear-gradient(#fdfdfd,#f4f4f3);
+  box-shadow:inset 0 0 0 1px #2428321f, 0 1px 2px #1d1f240d
+}
+.step .reorder::after {
+  content:""; position:absolute; height:1px; top:50%; left:5px; right:5px;
+  background:#2125311a; pointer-events:none
+}
+.step .reorder button {
+  width:22px; height:21px; color:#363a40; border-radius:7px; padding:0;
+  transition:background-color 140ms,transform 80ms
+}
+.step .reorder button:disabled { opacity:.28 }
+.step .reorder button:enabled:hover { background:#14171d10; color:#111318 }
+.step .reorder button:enabled:active { background:#17191d19; transform:scale(.92) }
+.step .reorder button svg { width:16px; height:16px }
+
+#stepList { overflow-anchor:none }
+#stepList .step.active { z-index:1 }
+#stepList.step-dragging { cursor:grabbing; scroll-snap-type:none!important }
+#stepList.step-dragging .step { pointer-events:none; transition:translate 155ms cubic-bezier(.2,.78,.23,1) }
+#stepList .step.step-slot {
+  background:#22273005; border:1px dashed #93979e; box-shadow:none; transition:none
+}
+.step-slot > * { visibility:hidden }
+.step.step-float,.step-drop-note { position:fixed; margin:0; z-index:90; pointer-events:none }
+.step.step-float {
+  background:#fff; border-color:#c8cbd0; box-shadow:0 6px 18px #1318211f,0 1px 3px #1318210c
+}
+.step-float .num { background:#252629; color:white; border:0 }
+.step-drop-note {
+  padding:6px 10px; border-radius:8px; background:#242629; color:white;
+  font-size:12px; line-height:16px; white-space:nowrap; box-shadow:0 2px 5px #181b211a
+}
+.step-changes {
+  overflow:auto; max-height:42vh; margin:10px 0; padding:0 13px;
+  background:#fff; border:1px solid var(--line); border-radius:11px; overflow-wrap:anywhere
+}
+.step-changes > div { padding:11px 0 }
+.step-changes > div + div { border-top:1px solid var(--line) }
+.step-changes b { display:block; margin-bottom:4px }
+.step-changes p:last-child { color:var(--ink) }
+@media (max-width:1080px) {
+  .step-strip .reorder { display:flex }
+  .step-strip .reorder button { height:26px }
+  .step-strip .reorder svg { transform:rotate(-90deg) }
+  .studio-on .step .reorder::after,.step-strip .reorder::after { inset:5px auto 5px 50%; width:1px; height:auto }
+}
+@media (forced-colors:active) {
+  .step .reorder,.step-drop-note,.step.step-float { outline:1px solid CanvasText }
+  .step .step-grip::before { forced-color-adjust:none; color:CanvasText; opacity:1 }
+}

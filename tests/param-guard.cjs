@@ -43,7 +43,7 @@ async function run() {
       window.__TAURI__ = {core:{invoke:async (command, args) => {
         switch (command) {
           case 'job_status': return {available:false, cores:4}
-          case 'job_list': return []
+          case 'job_list': return window.syntheticRows || []
           case 'open_files': if (args.kind === 'project') { trace.opened++; return [file] } break
           case 'accept_project': if (args.path === file.path) return true; break
           case 'save_text': trace.saves.push(JSON.parse(args.text)); return args.path || args.name
@@ -70,10 +70,20 @@ async function run() {
     await resize(1024)
     await $('button[data-tab=steps]').click()
     await resize(1440)
+    await $('[data-page=jobs]').click()
+    await $('.jobs-empty').waitFor()
+    await $('[data-page=work]').click()
+    await page.evaluate(()=>{window.syntheticRows=[{id:'job-mock',name:'模拟任务',status:'failed',project:'mock',created:1750000000000}]})
+    await $('[data-page=jobs]').click()
+    await $('.jobs-list button').first().waitFor()
+    await $('[data-page=work]').click()
     const combined = 'B3LYP/6-31G(d)'
     await method.focus()
     await method.press('Control+a')
     await method.pressSequentially(combined)
+    await $('#islandAction').filter({hasText:'查看'}).click()
+    assert.equal(await method.inputValue(),combined)
+    assert.equal(await method.isVisible(),true)
     await method.press('Control+s')
     assert.equal((await trace()).saves.length, 0, 'Ctrl+S 不能保存键入的方法前缀')
     assert.match(await $('#toast').innerText(), /未写入/)

@@ -1,6 +1,7 @@
 # Local installation, caches and generated artifacts
 /Data/
 /Data-v1/
+/Data-*/
 /Projects/
 /Verification/
 /out/

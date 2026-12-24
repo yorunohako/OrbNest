@@ -177,7 +177,7 @@ function annotate(ctx,points,labels,marked,w,h) {
   }
 }
 
-export function moleculeView(el,{ onPick,camera,onCamera,frameAtoms,homeFrame,...initial } = {}) {
+export function moleculeView(el,{ onPick,camera,onCamera,frameAtoms,homeFrame,onView,...initial } = {}) {
   const doc = el.ownerDocument, win = doc.defaultView
   const canvas = doc.createElement('canvas')
   const ctx = canvas.getContext('2d')
@@ -277,6 +277,7 @@ export function moleculeView(el,{ onPick,camera,onCamera,frameAtoms,homeFrame,..
   function update(patch = {}) {
     if (destroyed) return
     const next = scene(data,patch)
+    const available = !!view
     const refit = !view || next.atoms.length !== data.atoms.length || Object.hasOwn(patch,'frameAtoms')
     if (nav.active && (refit || patch.camera || next.atoms.some((a,i)=>a.id!==data.atoms[i].id || a.element!==data.atoms[i].element)))
       nav.cancel()
@@ -287,11 +288,13 @@ export function moleculeView(el,{ onPick,camera,onCamera,frameAtoms,homeFrame,..
     if (refit) reframe()
     assignCamera(patch.camera)
     draw()
+    if (available !== !!view) onView?.(view ? api : null)
   }
-  function reset() {
+  function reset(original=false) {
     if (destroyed || !view) return
     nav.cancel()
     reframe()
+    if (original===true) view.yaw=view.pitch=view.roll=0
     moved()
     nav.showPivot()
   }
@@ -342,11 +345,12 @@ export function moleculeView(el,{ onPick,camera,onCamera,frameAtoms,homeFrame,..
   el.replaceChildren(canvas)
   observer.observe(canvas)
   draw()
-  return {
+  const api = {
     canvas,update,getCamera,setCamera,reset,
     destroy() {
       if (destroyed) return
       destroyed = true
+      onView?.(null)
       nav.destroy()
       events.abort()
       observer.disconnect()
@@ -354,4 +358,6 @@ export function moleculeView(el,{ onPick,camera,onCamera,frameAtoms,homeFrame,..
       visible = []
     },
   }
+  onView?.(view ? api : null)
+  return api
 }

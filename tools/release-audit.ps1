@@ -29,6 +29,8 @@ spin-view.mjs style.css thermo-view.mjs visual.mjs welcome.css
 batch-steps.css batch-steps.mjs figure.css figure.mjs gpu-scene.mjs gpu-view.mjs
 grid-worker.mjs handles.css handles.mjs overlay-fit.mjs overlay.css overlay.mjs navigation.mjs navigation-feedback.mjs
 site-map.mjs structure-check.mjs studio.css studio.mjs workspace-project.mjs workbench.css
+fine-slider.css fine-slider.mjs orientation.mjs step-order.css step-order.mjs
+island.css island.mjs island-arrow.mjs island-art.mjs island-shell.mjs file-feedback.mjs job-feedback.mjs
 '@ -split '\s+'
     $found = foreach ($entry in @((Get-Item -LiteralPath $ui -Force)) + @(Get-ChildItem -LiteralPath $ui -Recurse -Force)) {
         if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) {

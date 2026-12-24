@@ -64,7 +64,8 @@ function centered(atoms,side) {
   if (scale && Number.isFinite(scale)) {
     for (const p of points) for (let k = 0; k < 3; k++) p[k] /= scale
     const [x,y,z] = axis
-    if (points.some(([a,b,c]) => Math.hypot(y*c-z*b,z*a-x*c,x*b-y*a) > 1e-8))
+    // 轴向偏移至少要超出高斯坐标的舍入误差，避免近直线的法向被末位小数决定。
+    if (points.some(([a,b,c]) => Math.hypot(y*c-z*b,z*a-x*c,x*b-y*a) > Math.max(1e-8,1e-5/scale)))
       return {center,points}
   }
   throw new Error(side + '的配对原子共线、重合或过于接近直线，请改选分布更广的原子。')
@@ -116,11 +117,14 @@ function rotationFrom(source,destination) {
     [zx-xz, xy+yx, yy-xx-zz, yz+zy],
     [xy-yx, xz+zx, yz+zy, zz-xx-yy],
   ])
-  return [
+  const rotation = [
     [1-2*(y*y+z*z),2*(x*y-w*z),2*(x*z+w*y)],
     [2*(x*y+w*z),1-2*(x*x+z*z),2*(y*z-w*x)],
     [2*(x*z-w*y),2*(y*z+w*x),1-2*(x*x+y*y)],
   ]
+  // 协方差的负行列式只表示反向拟合可能更优，不能据此把结构变化判成镜像。
+  const determinant=xx*(yy*zz-yz*zy)-xy*(yx*zz-yz*zx)+xz*(yx*zy-yy*zx)
+  return {rotation,determinant}
 }
 
 export function fitOverlay(reference,target,{mode='all',pairs,confirmed=false} = {}) {
@@ -147,7 +151,7 @@ export function fitOverlay(reference,target,{mode='all',pairs,confirmed=false} =
     b.delete(j)
   }
   const fixed = centered(left,'参照'), moving = centered(right,'目标')
-  const rotation = rotationFrom(moving.points,fixed.points)
+  const {rotation,determinant} = rotationFrom(moving.points,fixed.points)
   const translation = sub(fixed.center,mul(rotation,moving.center))
   const atoms = target.mol.atoms.map(atom => {
     const [x,y,z] = mul(rotation,sub(xyz(atom),moving.center)).map((n,k) => n+fixed.center[k])
@@ -162,5 +166,15 @@ export function fitOverlay(reference,target,{mode='all',pairs,confirmed=false} =
   const count = pairs.length
   const rmsd = Math.sqrt(displacements.reduce((sum,d) => sum+d.distance**2,0)/count)
   if (!Number.isFinite(rmsd)) throw new Error('位移超出可计算范围，请核对原始坐标。')
-  return {atoms,rotation,translation,displacements,count,rmsd}
+  let mirrored=false
+  if (count>=4 && determinant<0 && displacements.some(d=>d.distance>1e-5)) {
+    // 仅用反射作诊断，绝不返回反射坐标。仍保留正旋转 RMSD 供独立数值核对。
+    const flip=([x,y,z])=>[-x,y,z]
+    const reversed=rotationFrom(moving.points.map(flip),fixed.points).rotation
+    mirrored=right.every((atom,i)=>{
+      const rotated=mul(reversed,flip(sub(xyz(atom),moving.center)))
+      return Math.hypot(...sub(rotated,sub(xyz(left[i]),fixed.center)))<=1e-5
+    })
+  }
+  return {atoms,rotation,translation,displacements,count,rmsd,mirrored}
 }

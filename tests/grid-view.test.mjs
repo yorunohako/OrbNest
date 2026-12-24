@@ -29,7 +29,8 @@ function model() {
 function gridPanel(t,workers=true,camera={}) {
   const {density,potential,...field}=model()
   const node=()=>Object.assign(new EventTarget(),{
-    value:'76',checked:true,clientWidth:170,clientHeight:128,classList:{toggle(){}},
+    value:'76',checked:true,clientWidth:170,clientHeight:128,classList:{add(){},toggle(){}},
+    before(){},append(){},insertBefore(){},setAttribute(){},
     getBoundingClientRect(){return {left:20,top:30,width:this.clientWidth,height:this.clientHeight}},
     setPointerCapture(id){this.capture=id},releasePointerCapture(){this.capture=null},
     hasPointerCapture(id){return this.capture===id},focus(){},style:{},dataset:{},
@@ -46,7 +47,7 @@ function gridPanel(t,workers=true,camera={}) {
     if(!nodes.has(key)) nodes.set(key,Object.defineProperty(node(),'valueAsNumber',{get(){return Number(this.value)}}))
     return nodes.get(key)
   }
-  const jobs=[],sources=[],cameras=[]
+  const jobs=[],sources=[],cameras=[],views=[],events=[]
   class DeferredWorker {
     constructor(){jobs.push(this)}
     postMessage(data){this.data=data}
@@ -60,7 +61,7 @@ function gridPanel(t,workers=true,camera={}) {
   const globals={
     document:Object.assign(new EventTarget(),{createElement:node}),
     window:Object.assign(new EventTarget(),{__TAURI__:{core:{invoke:async()=>fixture.next}}}),
-    ResizeObserver:class {observe(){} disconnect(){}},Worker:workers?DeferredWorker:undefined,
+    ResizeObserver:class {constructor(resize){fixture.resize=resize} observe(){} disconnect(){}},Worker:workers?DeferredWorker:undefined,
     devicePixelRatio:1,cancelAnimationFrame(){},requestAnimationFrame:()=>0
   }
   const prior=Object.getOwnPropertyDescriptors(globalThis)
@@ -76,7 +77,7 @@ function gridPanel(t,workers=true,camera={}) {
     dispose=mount({replaceChildren(){}},{
       camera:{yaw:.4,pitch:.2,zoom:1,panX:3,panY:-5,x:0,y:0,z:0,...camera},
       mol:current,gridSession,onCamera:c=>cameras.push(c),
-      exportImage:source=>sources.push(source)
+      exportImage:source=>sources.push(source),onView:v=>views.push(v),island:{push:e=>events.push(e)}
     })
   }
   reopen()
@@ -87,7 +88,7 @@ function gridPanel(t,workers=true,camera={}) {
       else delete globalThis[key]
     }
   })
-  return {item,select,fixture,jobs,sources,cameras,node,dispose:()=>dispose(),reopen}
+  return {item,select,fixture,jobs,sources,cameras,views,events,node,dispose:()=>dispose(),reopen}
 }
 
 test('网格会话 · 重新判断坐标联动，恢复独立视角，不让旧选取或旧导出覆盖新网格',async t=>{
@@ -241,7 +242,7 @@ test('等值面横向转动以滚转后的屏幕为基准，方向键和同角�
     key('ArrowDown')
     key(k)
     const reset=cameras.at(-1)
-    assert.deepEqual([reset.roll,reset.panX,reset.panY,reset.zoom],[0,0,0,1])
+    assert.deepEqual([reset.yaw,reset.pitch,reset.roll,reset.panX,reset.panY,reset.zoom],[-.25,.18,0,0,0,1])
     key('Home')
     assert.deepEqual(reset,cameras.at(-1))
   }
@@ -300,6 +301,111 @@ test('网格交互 · 调参、取消与换来源后旧线程不能覆盖新画�
   assert.equal(item('save').disabled,true)
 })
 
+test('网格交互 · 阈值连调保留旧图和色标，拒收旧进度和异常，完成绘图才允许导出',async t=>{
+  const {item,select,fixture,jobs,sources,views}=gridPanel(t)
+  const canvas=item('canvas'), picture=select('.grid-picture')
+  const change=n=>{item('level').value=n;item('level').oninput()}
+  await item('generate').onclick()
+  jobs[0].complete()
+  const before=canvas.pixels
+  assert.equal(views.at(-1).linked,true)
+  change('0.1')
+  change('0.2')
+  assert.equal(views.at(-1),null)
+  assert.equal(canvas.hidden,false)
+  assert.equal(canvas.pixels,before)
+  assert.match(select('strong').textContent,/0\.02.*旧图/)
+  assert.match(select('p').textContent,/0\.2/)
+  await item('save').onclick()
+  assert.equal(sources.length,0)
+  await wait(90)
+  assert.equal(jobs.length,2)
+  assert.deepEqual(jobs[1].data.levels,[.2,-.2])
+  change('0.123456789')
+  await wait(90)
+  jobs[2].onmessage({data:{progress:.31}})
+  jobs[1].onmessage({data:{progress:.98}})
+  jobs[1].onmessage({data:{error:'已过期'}})
+  jobs[1].onmessageerror()
+  jobs[1].complete()
+  assert.equal(item('progress').value,.31)
+  assert.equal(canvas.pixels,before)
+  assert.equal(item('save').disabled,true)
+  assert.match(select('p').textContent,/0\.123456789/)
+  picture.clientWidth=0
+  jobs[2].complete()
+  assert.equal(item('save').disabled,true)
+  assert.equal(canvas.pixels,before)
+  picture.clientWidth=170
+  fixture.resize()
+  assert.equal(item('save').disabled,false)
+  assert.notDeepEqual(canvas.pixels,before)
+  assert.equal(select('.grid-empty').hidden,true)
+  await item('save').onclick()
+  assert.equal(sources[0].legend.items[0].label,'+0.123456789 a.u.')
+  change('0.13')
+  await wait(90)
+  jobs[3].onmessage({data:{error:'提取失败'}})
+  assert.equal(canvas.hidden,true)
+  assert.equal(item('retry').hidden,false)
+  assert.equal(item('save').disabled,true)
+  assert.match(select('p').textContent,/提取失败/)
+  item('retry').onclick()
+  const context=canvas.getContext
+  canvas.getContext=()=>null
+  jobs[4].complete()
+  assert.equal(canvas.hidden,true)
+  assert.equal(item('save').disabled,true)
+  assert.match(select('p').textContent,/绘图画布/)
+  canvas.getContext=context
+  item('retry').onclick()
+  assert.equal(item('save').disabled,false)
+  assert.equal(jobs.length,5)
+})
+
+test('网格交互 · 本地分片迟到、撤销和切页均不能恢复旧图，外观编辑不重启',async t=>{
+  const {item,sources,select,reopen}=gridPanel(t,false)
+  // Invoke cancelled callbacks deliberately to simulate a timer already dequeued.
+  const queue=[]
+  t.mock.method(globalThis,'setTimeout',fn=>{queue.push(fn);return queue.length})
+  t.mock.method(globalThis,'clearTimeout',()=>{})
+  const drain=()=>{
+    for(let n=0;queue.length && n<100;n++) queue.shift()()
+    assert.equal(queue.length,0)
+  }
+  const change=n=>{item('level').value=n;item('level').oninput()}
+  await item('generate').onclick()
+  drain()
+  const before=item('canvas').pixels
+  change('0.17')
+  queue.shift()()
+  const late=queue.shift()
+  change('0.18')
+  late()
+  assert.equal(item('canvas').pixels,before)
+  assert.equal(item('canvas').hidden,false)
+  assert.match(select('p').textContent,/0\.18/)
+  drain()
+  await item('save').onclick()
+  assert.equal(sources[0].legend.items[0].label,'+0.18 a.u.')
+  change('0.21')
+  queue.shift()()
+  item('cancel').onclick()
+  item('opacity').value='32'
+  item('opacity').oninput()
+  item('atoms').onchange()
+  drain()
+  reopen()
+  assert.equal(queue.length,0)
+  assert.equal(item('canvas').hidden,true)
+  assert.equal(item('save').disabled,true)
+  assert.match(select('p').textContent,/取消/)
+  item('retry').onclick()
+  drain()
+  await item('save').onclick()
+  assert.equal(sources[1].legend.items[0].label,'+0.21 a.u.')
+})
+
 test('网格交互 · Worker 不可用时可中止并重试，错位原子不传相机',async t=>{
   const {item,fixture,cameras,sources}=gridPanel(t,false)
   fixture.next.atoms[0].x+=.2
@@ -348,6 +454,103 @@ test('网格交互 · 两张 Cube 必须逐轴及逐原子一致，失配时不�
   assert.equal(jobs.length,2)
   assert.equal(select('.grid-fileline span').textContent,'rho.cube · potential.cube')
   assert.deepEqual(sources[2].legend.items.map(x=>x.label),['−0.008','0','+0.008'])
+})
+
+test('网格交互 · 选回原轨道复用已绘制的面，不重启已取消的提取或绕过载入错误',async t=>{
+  const {item,select,fixture,jobs,sources,reopen}=gridPanel(t)
+  const choose=kind=>{item('kind').value=kind;item('kind').onchange()}
+  await item('generate').onclick()
+  jobs[0].complete()
+  await item('save').onclick()
+  const before=item('canvas').pixels
+  choose('lumo')
+  assert.equal(item('canvas').hidden,true)
+  assert.match(select('p').textContent,/LUMO/)
+  choose('homo')
+  assert.equal(item('canvas').hidden,false)
+  assert.deepEqual(item('canvas').pixels,before)
+  assert.equal(item('save').disabled,false)
+  assert.equal(sources[0].isCurrent(),false)
+  assert.equal(jobs.length,1)
+  item('level').value='.14'
+  item('level').oninput()
+  item('cancel').onclick()
+  choose('betaHomo')
+  choose('lumo')
+  reopen()
+  choose('homo')
+  assert.match(select('p').textContent,/已取消/)
+  assert.equal(item('save').disabled,true)
+  assert.equal(item('retry').textContent,'重新提取')
+  assert.equal(jobs.length,1)
+  item('retry').onclick()
+  jobs[1].complete()
+  choose('lumo')
+  fixture.next={...fixture.next,kind:'density'}
+  await item('generate').onclick()
+  choose('betaLumo')
+  choose('homo')
+  assert.equal(item('canvas').hidden,true)
+  assert.equal(item('save').disabled,true)
+  assert.match(select('.grid-status').textContent,/不一致/)
+  item('retry').onclick()
+  assert.equal(item('save').disabled,false)
+  assert.equal(jobs.length,2)
+})
+
+test('网格交互 · 同名重载、切轨道和叠加 ESP 立即清屏，修正色阶与不透明度不重提',async t=>{
+  const {item,fixture,jobs,sources,events}=gridPanel(t)
+  const {density,potential,...field}=model()
+  const canvas=item('canvas')
+  await item('generate').onclick()
+  jobs[0].complete()
+  fixture.next={...fixture.next,orbital:3}
+  const reload=item('generate').onclick()
+  assert.equal(canvas.hidden,true)
+  assert.equal(canvas.width,0)
+  await reload
+  assert.equal(canvas.hidden,true)
+  jobs[1].complete()
+  item('kind').value='lumo'
+  item('kind').onchange()
+  assert.equal(canvas.hidden,true)
+  assert.equal(item('save').disabled,true)
+  fixture.next={...field,kind:'cube',name:'same.cube',values:density}
+  await item('open').onclick()
+  assert.equal(events.length,1)
+  assert.equal(events[0].text,'已载入 Cube')
+  assert.equal(item('save').disabled,true)
+  jobs[2].complete()
+  fixture.next={...fixture.next,values:potential}
+  const map=item('map').onclick()
+  assert.equal(canvas.hidden,true)
+  await map
+  assert.equal(canvas.hidden,true)
+  jobs[3].complete()
+  const before=canvas.pixels
+  item('level').value='.002'
+  item('level').oninput()
+  item('range').value='0.0004123456'
+  item('range').oninput()
+  item('opacity').value='42'
+  item('opacity').oninput()
+  assert.equal(canvas.pixels,before)
+  assert.equal(canvas.hidden,false)
+  assert.equal(item('save').disabled,true)
+  await wait(90)
+  jobs[4].complete()
+  await item('save').onclick()
+  assert.deepEqual(sources[0].legend.items.map(x=>x.label),['−0.0004123456','0','+0.0004123456'])
+  for(const [key,value] of [['opacity','12'],['range','.005']]) {
+    item(key).value='0'
+    item(key).oninput()
+    assert.equal(item('save').disabled,true)
+    assert.equal(item(key).value,'0')
+    item(key).value=value
+    item(key).oninput()
+    assert.equal(item('save').disabled,false)
+  }
+  assert.equal(jobs.length,5)
 })
 
 test('网格交互 · 同名新网格替换慢请求，旧相位不能越过来源边界',async t=>{
@@ -404,6 +607,7 @@ test('离线电子结构等值面与本机接口',async t=>{
       if(origin!=='http://localhost') return route.abort()
       if(pathname==='/')return route.fulfill({contentType:'text/html',body:'<!doctype html><meta charset="utf-8">'+
         '<link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/grid-view.css">'+
+        '<link rel="stylesheet" href="/fine-slider.css">'+
         '<div id="entry" style="width:690px;height:560px;overflow:auto;background:white"></div>'})
       if(!/^\/[\w-]+\.(?:mjs|css|html|svg)$/.test(pathname))return route.abort()
       return route.fulfill({path:fileURLToPath(new URL(pathname.slice(1),ui))})
@@ -463,7 +667,9 @@ test('离线电子结构等值面与本机接口',async t=>{
     await ready(p)
     await p.uncheck('[data-grid-neg]')
     await p.uncheck('[data-grid-atoms]')
-    await p.locator('[data-grid-opacity]').press('Home')
+    await p.getByRole('button',{name:'微调表面不透明度'}).click()
+    await p.locator('[data-grid-opacity-slider]').press('Home')
+    await p.getByRole('button',{name:'微调表面不透明度'}).click()
     const camera=()=>p.evaluate(()=>__workbenchTest.view.getCamera())
     const initial=await camera()
     await p.locator('[data-grid-canvas]').press('ArrowRight')
@@ -500,6 +706,12 @@ test('离线电子结构等值面与本机接口',async t=>{
     await p.locator('[data-grid-canvas]').press('+')
     assert.equal((await camera()).panX,37)
     assert.equal((await camera()).roll,.45)
+    const angles=({yaw,pitch,roll})=>[yaw,pitch,roll]
+    await p.click('[data-r-view]')
+    await p.click('[data-r-original]')
+    assert.deepEqual(angles(await camera()),[0,0,0])
+    await p.dblclick('[data-grid-canvas]')
+    assert.deepEqual(angles(await camera()),[-.25,.18,0])
     assert.deepEqual(await p.evaluate(()=>__workbenchTest.getProject()),project)
     await start()
     assert.ok(await p.isHidden('.grid-fileline'))
@@ -517,6 +729,13 @@ test('离线电子结构等值面与本机接口',async t=>{
     assert.ok(await p.locator('#entry').evaluate(e=>e.scrollWidth<=e.clientWidth))
     const before=await colors(p)
     assert.ok(before.red>1500 && before.blue>1500)
+    await p.selectOption('[data-grid-kind]','lumo')
+    assert.ok(await p.isHidden('[data-grid-canvas]'))
+    await p.selectOption('[data-grid-kind]','homo')
+    assert.ok(await p.isVisible('[data-grid-canvas]'))
+    assert.ok(await p.isEnabled('[data-grid-save]'))
+    assert.deepEqual(await colors(p),before)
+    assert.equal(await p.evaluate(()=>calls.length),1)
     await p.uncheck('[data-grid-neg]')
     const onlyPositive=await colors(p)
     assert.ok(onlyPositive.blue>1500 && onlyPositive.red===0, JSON.stringify(onlyPositive))
@@ -562,6 +781,64 @@ test('离线电子结构等值面与本机接口',async t=>{
     await p.waitForFunction(()=>document.querySelector('[data-grid-canvas]').clientWidth>800)
     assert.ok(await p.locator('#entry').evaluate(e=>e.scrollWidth<=e.clientWidth))
   })
+  await t.test('线性精调默认收起，手输重设阈值窗口，拖动取消恢复原文，非法值不可被滑杆覆盖',async t=>{
+    const p=await open(t,true)
+    await p.click('[data-grid-generate]')
+    await ready(p)
+    const level=p.locator('[data-grid-level]'), slide=p.locator('[data-grid-slider]')
+    const opacity=p.locator('[data-grid-opacity]'), percent=p.locator('[data-grid-opacity-slider]')
+    assert.ok(await slide.isHidden() && await percent.isHidden())
+    await level.fill('0.1000')
+    await ready(p)
+    await p.getByRole('button',{name:'微调等值面阈值'}).click()
+    assert.equal(await level.inputValue(),'0.1000')
+    const bounds=slider=>slider.evaluate(el=>[+el.min,+el.max])
+    assert.deepEqual(await bounds(slide),[.05,.15])
+    await level.fill('0.01200')
+    await ready(p)
+    assert.deepEqual(await bounds(slide),[.006,.018])
+    const box=await slide.boundingBox()
+    const thumb=box.x+box.width/2, mid=box.y+box.height/2
+    await p.mouse.move(thumb,mid)
+    await p.mouse.down()
+    await p.mouse.move(thumb-(box.width-14)/4,mid)
+    assert.ok(Math.abs(Number(await level.inputValue())-.009)<.0001)
+    await p.evaluate(()=>window.dispatchEvent(new Event('blur')))
+    await p.mouse.up()
+    await ready(p)
+    assert.equal(await level.inputValue(),'0.01200')
+    await level.evaluate(input=>{
+      input.value='0.019'
+      input.dispatchEvent(new Event('input',{bubbles:true}))
+      document.querySelector('[data-grid-cancel]').click()
+    })
+    assert.ok(await p.isVisible('[data-grid-retry]'))
+    await p.mouse.move(thumb,mid)
+    await p.mouse.down()
+    await p.mouse.move(thumb+25,mid)
+    assert.notEqual(await level.inputValue(),'0.019')
+    await p.evaluate(()=>window.dispatchEvent(new Event('blur')))
+    await p.mouse.up()
+    assert.equal(await level.inputValue(),'0.019')
+    assert.ok(await p.isVisible('[data-grid-retry]'))
+    assert.match(await p.locator('.grid-empty').innerText(),/提取已取消/)
+    await level.fill('-2')
+    assert.ok(await slide.isHidden())
+    assert.ok(await p.isDisabled('[data-grid-save]'))
+    assert.equal(await level.inputValue(),'-2')
+    await level.fill('0.02')
+    await ready(p)
+    await p.getByRole('button',{name:'微调表面不透明度'}).click()
+    assert.deepEqual(await bounds(percent),[10,100])
+    await percent.press('End')
+    assert.equal(await opacity.inputValue(),'100')
+    await opacity.fill('8')
+    assert.ok(await percent.isHidden())
+    assert.ok(await p.isDisabled('[data-grid-save]'))
+    await opacity.fill('46')
+    await ready(p)
+    assert.ok(await p.locator('#entry').evaluate(e=>e.scrollWidth<=e.clientWidth))
+  })
   await t.test('五类检查点网格与 α、β 轨道采用对应的命令参数',async t=>{
     const p=await open(t,true)
     const kinds=['homo','lumo','betaHomo','betaLumo','density','spin','esp']
@@ -586,6 +863,10 @@ test('离线电子结构等值面与本机接口',async t=>{
     await p.evaluate(()=>{window.rejectOpen=true})
     await p.click('[data-grid-open]')
     await p.waitForFunction(()=>document.body.innerText.includes('网格文件错误'))
+    assert.ok(await p.isHidden('[data-grid-canvas]'))
+    assert.ok(await p.isDisabled('[data-grid-save]'))
+    await p.click('[data-grid-retry]')
+    await ready(p)
     assert.deepEqual(await colors(p),initial)
     await p.evaluate(()=>{window.rejectOpen=window.cancelOpen=false;window.pending=true})
     await p.click('[data-grid-open]')
@@ -605,7 +886,8 @@ test('离线电子结构等值面与本机接口',async t=>{
     assert.ok(red>1500 && blue>1500)
     assert.ok(await p.isDisabled('[data-grid-generate]'))
     await p.setInputFiles('[data-grid-file]',{name:'truncated.cube',mimeType:'text/plain',buffer:Buffer.from(text.slice(0,-200))})
-    await p.waitForFunction(()=>document.body.innerText.includes('仍显示上次载入的网格'))
+    await p.waitForFunction(()=>document.body.innerText.includes('返回上次网格'))
+    assert.ok(await p.isHidden('[data-grid-canvas]'))
     assert.match(await p.locator('.grid-fileline').innerText(),/orbital\.cube/)
     await p.setInputFiles('[data-grid-file]',{name:'zero.cube',mimeType:'text/plain',
       buffer:Buffer.from(text.replace(g.values.join(' '),g.values.map(()=>0).join(' ')))})
